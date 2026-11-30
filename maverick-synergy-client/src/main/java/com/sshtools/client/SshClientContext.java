@@ -34,6 +34,7 @@ import java.util.ServiceLoader;
 
 import com.sshtools.common.config.AdaptiveConfiguration;
 import com.sshtools.common.knownhosts.HostKeyVerification;
+import com.sshtools.common.knownhosts.NoOpKnownHosts;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.ssh.SecurityLevel;
 import com.sshtools.common.ssh.SshException;
@@ -80,7 +81,7 @@ public class SshClientContext extends SshContext {
 	SocketConnectionFactory socketConnectionFactory = new DefaultSocketConnectionFactory();
 	AuthenticationProtocolClient authenticationClient; 
 	
-	private HostKeyVerification hkv = null;
+	private HostKeyVerification hkv = new NoOpKnownHosts();
 	
 	ForwardingManager<SshClientContext> forwardingManager;
 	ConnectionManager<SshClientContext> connectionManager;
@@ -336,7 +337,7 @@ public class SshClientContext extends SshContext {
 	}
 
 	public SshClientContext setHostKeyVerification(HostKeyVerification  hkv) {
-		this.hkv = hkv;
+		this.hkv = Objects.requireNonNull(hkv, "HostKeyVerification must not be null");
 		return this;
 	}
 

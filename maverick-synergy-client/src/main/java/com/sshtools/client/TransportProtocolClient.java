@@ -109,41 +109,37 @@ public class TransportProtocolClient extends TransportProtocol<SshClientContext>
 						"The host key signature is invalid",
 						SshException.PROTOCOL_VIOLATION);
 			}
-			
-			if(getContext().getHostKeyVerification()!=null) {
-				
-				String host = getConnectFuture().getHost();
-				
-				if(!Boolean.getBoolean("maverick.knownHosts.disablePortValidate")) {
-					if (getConnectFuture().getPort() != 22) {
-						host = "[" + host + "]:" + getConnectFuture().getPort();
-					}
+
+			String host = getConnectFuture().getHost();
+
+			if(!Boolean.getBoolean("maverick.knownHosts.disablePortValidate")) {
+				if (getConnectFuture().getPort() != 22) {
+					host = "[" + host + "]:" + getConnectFuture().getPort();
 				}
-				
-				if (!getContext().getHostKeyVerification()
-						.verifyHost(host, hostKey)) {
-					EventServiceImplementation
-							.getInstance()
-							.fireEvent(
-									new Event(
-											this,
-											EventCodes.EVENT_HOSTKEY_REJECTED,
-											false)
-									.addAttribute(
-											EventCodes.ATTRIBUTE_CONNECTION,
-											getConnection())
-									.addAttribute(EventCodes.ATTRIBUTE_HOST_KEY,
-											new String(keyExchange.getHostKey()))
-									.addAttribute(EventCodes.ATTRIBUTE_HOST_PUBLIC_KEY,
-											hostKey));
-					disconnect(
-							TransportProtocol.HOST_KEY_NOT_VERIFIABLE,
-							"Host key not accepted");
-					throw new SshException(
-							"The host key was not accepted",
-							SshException.CANCELLED_CONNECTION);
-				}
-	
+			}
+
+			if (!getContext().getHostKeyVerification()
+					.verifyHost(host, hostKey)) {
+				EventServiceImplementation
+						.getInstance()
+						.fireEvent(
+								new Event(
+										this,
+										EventCodes.EVENT_HOSTKEY_REJECTED,
+										false)
+								.addAttribute(
+										EventCodes.ATTRIBUTE_CONNECTION,
+										getConnection())
+								.addAttribute(EventCodes.ATTRIBUTE_HOST_KEY,
+										new String(keyExchange.getHostKey()))
+								.addAttribute(EventCodes.ATTRIBUTE_HOST_PUBLIC_KEY,
+										hostKey));
+				disconnect(
+						TransportProtocol.HOST_KEY_NOT_VERIFIABLE,
+						"Host key not accepted");
+				throw new SshException(
+						"The host key was not accepted",
+						SshException.CANCELLED_CONNECTION);
 			}
 			
 			EventServiceImplementation.getInstance().fireEvent(

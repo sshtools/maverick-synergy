@@ -44,6 +44,7 @@ package com.sshtools.client.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -61,6 +62,7 @@ import com.sshtools.client.SshClient;
 import com.sshtools.client.SshClient.SshClientBuilder;
 import com.sshtools.client.SshClientContext;
 import com.sshtools.common.knownhosts.KnownHostsFile;
+import com.sshtools.common.knownhosts.NoOpKnownHosts;
 
 /**
  * Unit tests for {@link SshClient.SshClientBuilder}.
@@ -98,6 +100,18 @@ public class SshClientBuilderTest {
     @Test
     void create_returnsNonNull() {
         assertNotNull(SshClientBuilder.create());
+    }
+
+    @Test
+    void clientContextDefaultsToNoOpKnownHosts() throws Exception {
+        assertTrue(new SshClientContext().getHostKeyVerification() instanceof NoOpKnownHosts);
+        assertTrue(new NoOpKnownHosts().verifyHost("example.test", null));
+    }
+
+    @Test
+    void clientContextRejectsNullHostKeyVerification() throws Exception {
+        assertThrows(NullPointerException.class,
+                () -> new SshClientContext().setHostKeyVerification(null));
     }
 
     // ------------------------------------------------------------------

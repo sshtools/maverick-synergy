@@ -2794,63 +2794,39 @@ public abstract class TransportProtocol<T extends SshContext>
 	}
 
 	byte[] makeSshKey(char chr, int sizeRequired) throws SshException, IOException {
+		Digest hash = (Digest) ComponentManager.getDefaultInstance()
+				.supportedDigests()
+				.getInstance(keyExchange.getHashAlgorithm());
+		return deriveSshKey(hash, keyExchange.getSecret(),
+				keyExchange.getExchangeHash(), chr, sessionIdentifier, sizeRequired);
+	}
 
-		// Create the first 20 bytes of key data
+	static byte[] deriveSshKey(Digest hash, byte[] secret, byte[] exchangeHash,
+			char chr, byte[] sessionIdentifier, int sizeRequired) throws IOException {
 		ByteArrayWriter keydata = new ByteArrayWriter();
-
 		try {
-			byte[] data = new byte[20];
-
-			Digest hash = (Digest) ComponentManager.getDefaultInstance()
-					.supportedDigests()
-					.getInstance(keyExchange.getHashAlgorithm());
-
-			// Put the dh k value
-			byte[] secret = keyExchange.getSecret();
 			hash.putInt(secret.length);
 			hash.putBytes(secret);
-
-			// Put in the exchange hash
-			hash.putBytes(keyExchange.getExchangeHash());
-
-			// Put in the character
+			hash.putBytes(exchangeHash);
 			hash.putByte((byte) chr);
-
-			// Put in the session identifier
 			hash.putBytes(sessionIdentifier);
 
-			// Create the first 20 bytes
-			data = hash.doFinal();
-
+			byte[] data = hash.doFinal();
 			keydata.write(data);
 
-			while(keydata.size() < sizeRequired) {
-				// Now do the next 20
+			while (keydata.size() < sizeRequired) {
 				hash.reset();
-	
-				// Put the dh k value in again
 				hash.putInt(secret.length);
 				hash.putBytes(secret);
-	
-				// And the exchange hash
-				hash.putBytes(keyExchange.getExchangeHash());
-	
-				// Finally the first 20 bytes of data we created
-				hash.putBytes(data);
-	
+				hash.putBytes(exchangeHash);
+				hash.putBytes(keydata.toByteArray());
 				data = hash.doFinal();
-	
-				// Put it all together
 				keydata.write(data);
 			}
-
-			// Return it
 			return keydata.toByteArray();
-
 		} finally {
 			keydata.close();
 		}
-
 	}
 
 	class IgnoreMessage implements SshMessage {

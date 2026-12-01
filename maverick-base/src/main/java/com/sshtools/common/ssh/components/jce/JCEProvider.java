@@ -312,19 +312,38 @@ public class JCEProvider implements JCEAlgorithms {
 	
 	
 	public static void disableBouncyCastle() {
-		
+		for (Provider provider : Security.getProviders()) {
+			if (isBouncyCastleProvider(provider)) {
+				Security.removeProvider(provider.getName());
+			}
+		}
+
+		if (isBouncyCastleProvider(defaultProvider)) {
+			defaultProvider = null;
+		}
+		specficProviders.entrySet().removeIf(
+				entry -> isBouncyCastleProvider(entry.getValue()));
+
+		if (JCEProvider.isBCEnabled()) {
+			if(Log.isInfoEnabled()) {
+				Log.info("Disabling support for Bouncycastle {} provider", bcProvider.getName());
+			}
+		}
+		bcEnabled = false;
+		bcProvider = null;
+
 		try {
-			KeyPairGenerator.getInstance("ECDSA");
-			JCEProvider.setECDSAAlgorithmName("ECDSA");
+			KeyPairGenerator.getInstance("EC");
+			JCEProvider.setECDSAAlgorithmName("EC");
 		} catch (NoSuchAlgorithmException e) {
 			try {
-				KeyPairGenerator.getInstance("EC");
-				JCEProvider.setECDSAAlgorithmName("EC");
+				KeyPairGenerator.getInstance("ECDSA");
+				JCEProvider.setECDSAAlgorithmName("ECDSA");
 			} catch (NoSuchAlgorithmException e1) {
 				Log.error("Unable to determine correct Elliptic Curve algorithm name ");
 			}
 		}
-		
+
 		try {
 			Cipher.getInstance("RSA/ECB/OAEPPadding");
 			JCEProvider.setRSAOAEPSHA256AlgorithmName("RSA/ECB/OAEPPadding");
@@ -332,16 +351,15 @@ public class JCEProvider implements JCEAlgorithms {
 		} catch(NoSuchAlgorithmException | NoSuchPaddingException e) {
 			Log.error("Unable to determine correct JCE RSA OAEP algorithm name");
 		}
-		
-		if(JCEProvider.isBCEnabled()) {
-			if(Log.isInfoEnabled()) {
-				Log.info("Disabling support for Bouncycastle {} provider", bcProvider.getName());
-			}
-			Security.removeProvider(bcProvider.getName());
-			initializeDefaultProvider((Provider)null);
-			specficProviders.remove(JCEAlgorithms.JCE_DH);
+	}
+
+	private static boolean isBouncyCastleProvider(Provider provider) {
+		if (provider == null) {
+			return false;
 		}
-		bcEnabled = false;
+		String className = provider.getClass().getName();
+		return className.startsWith("org.bouncycastle.")
+				|| className.startsWith("org.spongycastle.");
 	}
 
 	public static boolean isBCEnabled() {

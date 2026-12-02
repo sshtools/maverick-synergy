@@ -46,7 +46,6 @@ import com.sshtools.common.ssh.ChannelRequestFuture;
 import com.sshtools.common.ssh.ExecutorOperationSupport;
 import com.sshtools.common.ssh.SshConnection;
 import com.sshtools.common.sshd.SshMessage;
-import com.sshtools.common.util.IOUtils;
 import com.sshtools.common.util.UnsignedInteger32;
 
 /**
@@ -151,8 +150,6 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 		if(Objects.nonNull(channelIn)) {
 			return channelIn;
 		}
-		if(isClosed())
-			throw new IllegalStateException("Channel is closed");
 		if(Objects.isNull(cache)) {
 			throw new IllegalStateException("Channel is configured to auto consume input, therefore, ChannelInputStream is not available");
 		}
@@ -898,11 +895,8 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 							listener.onChannelClose(ChannelNG.this);
 						}
 						eventListeners.clear();
-						try {
-							if(Objects.nonNull(channelIn)) {
-								channelIn.close();
-							}
-						} catch (IOException e) {
+						if (Objects.nonNull(cache)) {
+							disposeCache(cache);
 						}
 						onChannelClosed();
 						completedClose.set(true);
@@ -937,16 +931,8 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 			eventListeners.clear();
 		}
 		
-		IOUtils.closeStream(channelIn);
-		this.channelIn = null;
 		this.channelOut = null;
-		
-		if(Objects.nonNull(cache)) {
-			disposeCache(cache);
-		}
-		
-		this.cache = null;
-		
+
 		onChannelFree();
 		
 		attributes.clear();
@@ -1404,10 +1390,7 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 		}
 		
 	    public int available() throws IOException {
-	    	if(isRemoteEOF()) {
-	    		return 0;
-	    	}
-			if(streamClosed || isClosed()) {
+			if(streamClosed) {
 				throw new IOException("Stream closed.");
 			}
 	        return streamCache.remaining();

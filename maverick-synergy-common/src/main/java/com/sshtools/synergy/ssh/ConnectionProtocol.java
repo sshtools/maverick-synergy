@@ -627,7 +627,7 @@ public abstract class ConnectionProtocol<T extends SshContext>
 					Log.error("Channel close received with invalid channel id {}", channelid);
 				}
 			} else {
-				if (!channel.isOpen() || !channel.receivedClose.compareAndSet(false, true)) {
+				if (!channel.markCloseReceived()) {
 					throw new IOException("Unexpected duplicate channel close");
 				}
 

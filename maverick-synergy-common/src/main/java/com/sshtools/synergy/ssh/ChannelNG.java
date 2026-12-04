@@ -712,6 +712,10 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 		onRemoteClose();
 	}
 
+	boolean markCloseReceived() {
+		return receivedClose.compareAndSet(false, true);
+	}
+
 	/**
 	 * <p>
 	 * Send a channel request. Many channel types have extensions that are

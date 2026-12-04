@@ -205,7 +205,7 @@ public class ConnectionProtocolServer extends ConnectionProtocol<SshServerContex
 
 	@Override
 	protected void onStop() {
-		
+		getContext().getForwardingManager().closeAllLocal(con);
 	}
 
 	private void advertiseFutureHostKeys() {

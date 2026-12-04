@@ -92,7 +92,7 @@ public class ConnectionProtocolClient extends ConnectionProtocol<SshClientContex
 	}
 
 	protected void onStop() {
-		
+		getContext().getForwardingManager().closeAllLocal(getConnection());
 	}
 	
 	/**

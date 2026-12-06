@@ -807,11 +807,19 @@ public class ExpectShell {
 		return startupIn.startupController;
 	}
 
+	@Deprecated(since = "3.2.2", forRemoval = true)
+	/**
+	 * @deprecated Use {@link #su(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
+	 */
 	public ExpectShell su(String cmd, String password) throws SshIOException,
 			SshException, IOException, ShellTimeoutException {
 		return su(cmd, password, passwordPrompt, new ShellDefaultMatcher());
 	}
 
+	@Deprecated(since = "3.2.2", forRemoval = true)
+	/**
+	 * @deprecated Use {@link #su(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
+	 */
 	public ExpectShell su(String cmd, String password, String passwordPrompt)
 			throws SshException, SshIOException, IOException,
 			ShellTimeoutException {
@@ -825,7 +833,23 @@ public class ExpectShell {
 				osType, this);
 	}
 
+	@Deprecated(since = "3.2.2", forRemoval = true)
+	/**
+	 * @deprecated Use {@link #su(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
+	 */
 	public ExpectShell su(String cmd, String password, String passwordPrompt,
+			ShellMatcher matcher) throws SshException, SshIOException,
+			IOException, ShellTimeoutException {
+		return su(cmd, (prompt)->{ return password; }, passwordPrompt, matcher);
+	}
+
+	public ExpectShell su(String cmd, PasswordPromptDisplay password,
+			ShellMatcher matcher) throws SshException, SshIOException,
+			IOException, ShellTimeoutException {
+		return su(cmd, password, passwordPrompt, matcher);
+	}
+
+	public ExpectShell su(String cmd, PasswordPromptDisplay password, String passwordPrompt,
 			ShellMatcher matcher) throws SshException, SshIOException,
 			IOException, ShellTimeoutException {
 		ShellProcess process = executeCommand(cmd, false, false);
@@ -835,7 +859,7 @@ public class ExpectShell {
 		if (contr.expectNextLine(passwordPrompt)) {
 			if(Log.isDebugEnabled())
 				Log.debug("su password expression matched");
-			contr.typeAndReturn(password);
+			contr.typeAndReturn(password.promptForPassword("su Password:"));
 			contr.readLine();
 			process.mark(1024);
 			if(contr.expectNextLine(passwordErrorText)) {
@@ -857,7 +881,7 @@ public class ExpectShell {
 		}
 	}
 
-	@Deprecated
+	@Deprecated(since = "3.2.2", forRemoval = true)
 	/**
 	 * @deprecated Use {@link #sudo(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
 	 */
@@ -871,7 +895,7 @@ public class ExpectShell {
 		return sudo(cmd, sudoPassword.orElseThrow(), passwordPrompt, new ShellDefaultMatcher());
 	}
 
-	@Deprecated
+	@Deprecated(since = "3.2.2", forRemoval = true)
 	/**
 	 * @deprecated Use {@link #sudo(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
 	 */
@@ -881,7 +905,7 @@ public class ExpectShell {
 		return sudo(cmd, password, promptExpression, new ShellDefaultMatcher());
 	}
 
-	@Deprecated
+	@Deprecated(since = "3.2.2", forRemoval = true)
 	/**
 	 * @deprecated Use {@link #sudo(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
 	 */
@@ -895,7 +919,7 @@ public class ExpectShell {
 			ShellTimeoutException, IOException {
 		return sudo(cmd, passwordPromptDisplay, passwordPrompt, matcher);
 	}
-	
+
 	public ShellProcess sudo(String cmd, PasswordPromptDisplay passwordPromptDisplay, String promptExpression, ShellMatcher matcher) throws SshException,
 			ShellTimeoutException, IOException {
 		ShellProcess process = executeCommand(cmd, false, false);

@@ -1095,7 +1095,7 @@ public class ExpectShell {
 			    // interrupted paths so it does not persist across commands.
                 echoCmd = "trap 'echo \"" + endCommand + osType.exitCodeVariable() + "\"; trap - INT' INT; "
                         + "echo \"" + BEGIN_COMMAND_MARKER + "\"; " + cmd
-                        + "; trap - INT; echo \"" + endCommand + osType.exitCodeVariable() + "\"" + osType.eol();
+                        + "; echo \"" + endCommand + osType.exitCodeVariable() + "\"; trap - INT" + osType.eol();
 			}
 			
 			if(Log.isDebugEnabled()) {

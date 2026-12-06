@@ -228,7 +228,12 @@ public class ExpectShell {
 			}
 		}
 	}
-	
+
+	@FunctionalInterface 
+	public static interface PasswordPromptDisplay {
+		String promptForPassword(String prompt);
+	}
+
 	/**
 	 * Builder that creates an {@link ExpectShell}.
 	 * 
@@ -244,6 +249,7 @@ public class ExpectShell {
 		private Optional<String> passwordPrompt = Optional.empty();
 		private Optional<String> passwordErrorText = Optional.empty();
 		private Optional<ShellStartupTrigger> trigger = Optional.empty();
+		private Optional<PasswordPromptDisplay> passwordPromptDisplay = Optional.empty();
 		private boolean detectSettings = true;
 		
 		private ExpectShellBuilder() {
@@ -258,6 +264,16 @@ public class ExpectShell {
 			return new ExpectShellBuilder();
 		}
 		
+		/**
+		 * Set the display used to prompt for passwords.
+		 * @param passwordPromptDisplay
+		 * @return
+		 */
+		public ExpectShellBuilder withPasswordPromptDisplay(PasswordPromptDisplay passwordPromptDisplay) {
+			this.passwordPromptDisplay = Optional.of(passwordPromptDisplay);
+			return this;
+		}
+
 		/**
 		 * Prevent operating system and it's settings being  
 		 * detected by examining the stream.
@@ -552,6 +568,7 @@ public class ExpectShell {
 	private String passwordErrorText;
 	private String passwordPrompt;
 	private Charset characterEncoding;
+	private PasswordPromptDisplay passwordPromptDisplay;
 
 	@Deprecated(since = "3.2.0", forRemoval = true)
 	public ExpectShell(AbstractSessionTask<SessionChannelNG> session) throws SshException, IOException, ShellTimeoutException {
@@ -698,6 +715,7 @@ public class ExpectShell {
 		this.characterEncoding = bldr.encoding.orElseGet(() -> defaultEncoding());
 		this.passwordPrompt = bldr.passwordPrompt.orElse(DEFAULT_PASSWORD_PROMPT);
 		this.passwordErrorText = bldr.passwordErrorText.orElse(PASSWORD_ERROR_TEXT);
+		this.passwordPromptDisplay = bldr.passwordPromptDisplay.orElse(null);
 		
 		startupIn = new StartupInputStream(
 			bldr.os.orElseGet(() -> 
@@ -839,6 +857,10 @@ public class ExpectShell {
 		}
 	}
 
+	@Deprecated
+	/**
+	 * @deprecated Use {@link #sudo(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
+	 */
 	public ShellProcess sudo(String cmd, String password) throws SshException,
 			ShellTimeoutException, IOException {
 		return sudo(cmd, password, passwordPrompt, new ShellDefaultMatcher());
@@ -849,14 +871,32 @@ public class ExpectShell {
 		return sudo(cmd, sudoPassword.orElseThrow(), passwordPrompt, new ShellDefaultMatcher());
 	}
 
+	@Deprecated
+	/**
+	 * @deprecated Use {@link #sudo(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
+	 */
 	public ShellProcess sudo(String cmd, String password,
 			String promptExpression) throws SshException,
 			ShellTimeoutException, IOException {
 		return sudo(cmd, password, promptExpression, new ShellDefaultMatcher());
 	}
 
+	@Deprecated
+	/**
+	 * @deprecated Use {@link #sudo(String, PasswordPromptDisplay, String, ShellMatcher)} instead.
+	 */
 	public ShellProcess sudo(String cmd, String password,
 			String promptExpression, ShellMatcher matcher) throws SshException,
+			ShellTimeoutException, IOException {
+				return sudo(cmd, (prompt) -> { return password; }, promptExpression, matcher);
+	}
+
+	public ShellProcess sudo(String cmd, PasswordPromptDisplay passwordPromptDisplay, ShellMatcher matcher) throws SshException,
+			ShellTimeoutException, IOException {
+		return sudo(cmd, passwordPromptDisplay, passwordPrompt, matcher);
+	}
+	
+	public ShellProcess sudo(String cmd, PasswordPromptDisplay passwordPromptDisplay, String promptExpression, ShellMatcher matcher) throws SshException,
 			ShellTimeoutException, IOException {
 		ShellProcess process = executeCommand(cmd, false, false);
 		ShellProcessController contr = new ShellProcessController(process,
@@ -865,13 +905,13 @@ public class ExpectShell {
 		int lines = 0;
 		boolean found;
 		do {
-			found = contr.expectNextLine(promptExpression);
+			found = contr.expectNextLine(passwordPrompt);
 		} while(!found && ++lines < 10 && !contr.isEOF());
 		
 		if(found) {
 			if(Log.isDebugEnabled())
 				Log.debug("sudo password expression matched");
-			contr.typeAndReturn(password);
+			contr.typeAndReturn(passwordPromptDisplay.promptForPassword("sudo Password:"));
 			if(contr.expectNextLine(passwordErrorText)) {
 				throw new IOException("Incorrect password!");
 			}

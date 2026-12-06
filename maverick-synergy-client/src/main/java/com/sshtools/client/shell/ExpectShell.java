@@ -849,14 +849,14 @@ public class ExpectShell {
 		return su(cmd, password, passwordPrompt, matcher);
 	}
 
-	public ExpectShell su(String cmd, PasswordPromptDisplay password, String passwordPrompt,
+	public ExpectShell su(String cmd, PasswordPromptDisplay password, String promptExpression,
 			ShellMatcher matcher) throws SshException, SshIOException,
 			IOException, ShellTimeoutException {
 		ShellProcess process = executeCommand(cmd, false, false);
 		ShellProcessController contr = new ShellProcessController(process,
 				matcher);
 		process.mark(1024);
-		if (contr.expectNextLine(passwordPrompt)) {
+		if (contr.expectNextLine(promptExpression)) {
 			if(Log.isDebugEnabled())
 				Log.debug("su password expression matched");
 			contr.typeAndReturn(password.promptForPassword("su Password:"));
@@ -929,7 +929,7 @@ public class ExpectShell {
 		int lines = 0;
 		boolean found;
 		do {
-			found = contr.expectNextLine(passwordPrompt);
+			found = contr.expectNextLine(promptExpression);
 		} while(!found && ++lines < 10 && !contr.isEOF());
 		
 		if(found) {

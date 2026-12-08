@@ -669,6 +669,14 @@ public final class ForwardingRequest {
 	 * which is either [<address>:]<port> for TCP forwarding or <socketPath> for
 	 * domain socket forwarding. If the bind address is not specified, it defaults
 	 * to an empty string.
+	 * <p>
+	 * Note, if zero was specified as the bind port, this method will return the string 
+	 * "address:0" for TCP forwarding. See {@link ForwardingHandle#bindSpec()} for the 
+	 * actual port assigned.
+	 * <p>
+	 * The same applies for domain socket forwarding, if an empty path was specified, this method will return the actual
+	 * path used "/tmp/ssh-XXXXXX" for domain socket forwarding. See {@link ForwardingHandle#bindSpec()} for the	
+	 * actual bind specification that is in use.
 	 * 
 	 * @return bind specification string
 	 */

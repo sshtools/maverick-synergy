@@ -138,6 +138,35 @@ public interface ForwardingHandle extends  Closeable {
 	 */
 	Optional<String> boundPath();
 	
+
+
+	/**
+	 * Return a string representation of the bind specification for this request,
+	 * which is either [<address>:]<port> for TCP forwarding or <socketPath> for
+	 * domain socket forwarding. If the bind address is not specified, it defaults
+	 * to an empty string.
+	 * <p>
+	 * Note, if zero was specified as the bind port, this method will return the actual 
+	 * port used "address:123" for TCP forwarding. See {@link ForwardingRequest#bindSpec()} for the 
+	 * original bind specification string that was requested.
+	 * <p>
+	 * The same applies for domain socket forwarding, if an empty path was specified, this method will return the actual
+	 * path used "/tmp/ssh-XXXXXX" for domain socket forwarding. See {@link ForwardingRequest#bindSpec()} for the	
+	 * original bind specification string that was requested.
+	 * 
+	 * @return bind specification string
+	 */
+	default String bindSpec() {
+		switch(request().protocol()) {
+		case DOMAIN_SOCKETS:
+			return boundPath().orElse("");
+		case TCP:
+			return request().bindAddressOr().orElse("") + (boundPort().isPresent() ? ":" + boundPort().get() : "");
+		default:
+			return "";
+		}
+	}
+	
 	/**
 	 * Close the tunnel, and optionally any active connections.
 	 * 

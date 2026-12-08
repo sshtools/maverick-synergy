@@ -62,11 +62,8 @@ import com.sshtools.common.util.Utils;
  */
 public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUpdater {
 
-	LinkedList<HostFileEntry> entries = new LinkedList<>();
-	Set<KeyEntry> keyEntries = new LinkedHashSet<>();
-	Set<KeyEntry> revokedEntries = new LinkedHashSet<>();
-	Map<SshPublicKey, List<KeyEntry>> entriesByPublicKey = new HashMap<>();
-	List<CertAuthorityEntry> certificateAuthorities = new ArrayList<>();
+	private final LinkedList<HostFileEntry> entries = new LinkedList<>();
+	private final Map<SshPublicKey, List<KeyEntry>> entriesByPublicKey = new HashMap<>();
 
 // Hashed support
 	private boolean hashHosts = false;
@@ -77,7 +74,7 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 	private static final String HASH_MAGIC = "|1|";
 	private static final String HASH_DELIM = "|";
 
-	Pattern nonStandard = Pattern.compile("\\[([^\\]]+)\\]:([\\d]{1,5})");
+	private Pattern nonStandard = Pattern.compile("\\[([^\\]]+)\\]:([\\d]{1,5})");
 
 	public KnownHostsKeyVerification(InputStream in) throws SshException, IOException {
 		load(in);
@@ -92,10 +89,7 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 
 	public synchronized void clear() {
 		entries.clear();
-		keyEntries.clear();
-		revokedEntries.clear();
 		entriesByPublicKey.clear();
-		certificateAuthorities.clear();
 	}
 
 	public synchronized void load(InputStream in) throws SshException, IOException {
@@ -206,9 +200,7 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 		KeyEntry entry;
 
 		if (marker.equalsIgnoreCase("@cert-authority")) {
-			CertAuthorityEntry e = new CertAuthorityEntry(getNames(host), key, comment);
-			certificateAuthorities.add(e);
-			entry = e;
+			entry = new CertAuthorityEntry(getNames(host), key, comment);
 		} else if (marker.equalsIgnoreCase("@revoked")) {
 			entry = new RevokedEntry(getNames(host), new Ssh2KeyEntry(getNames(host), key, comment, false));
 		} else {
@@ -226,12 +218,6 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 
 		entries.add(entry);
 		entriesByPublicKey.get(entry.getKey()).add(entry);
-		if (entry instanceof KeyEntry) {
-			keyEntries.add(entry);
-		}
-		if (entry instanceof RevokedEntry) {
-			revokedEntries.add(entry);
-		}
 		onHostKeyAdded(getNames(entry.getNames()), entry.getKey());
 	}
 
@@ -240,8 +226,10 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 	}
 
 	public synchronized void setComment(KeyEntry entry, String comment) {
-
-		if (!keyEntries.contains(entry)) {
+		if (!(entry instanceof KeyEntry)) {
+			throw new IllegalArgumentException("KeyEntry provided is not a valid KeyEntry.");
+		}
+		if (!entries.contains(entry)) {
 			throw new IllegalArgumentException("KeyEntry provided is no longer in this known_hosts file.");
 		}
 		entry.comment = comment;
@@ -365,6 +353,10 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 		removeEntry(toRemove.toArray(new KeyEntry[0]));
 	}
 
+	public List<KeyEntry> getKeyEntries() {
+		return entries.stream().filter(ke -> ke instanceof KeyEntry).map(ke -> (KeyEntry) ke).toList();
+	}
+
 	public synchronized void removeEntries(String... hosts) throws SshException {
 		for (String host : hosts) {
 			removeEntries(host);
@@ -381,15 +373,11 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 
 		List<KeyEntry> toRemove = Arrays.asList(keys);
 
-		keyEntries.removeAll(toRemove);
-		revokedEntries.removeAll(toRemove);
 		entries.removeAll(toRemove);
 
 		for (Map.Entry<SshPublicKey, List<KeyEntry>> entry : entriesByPublicKey.entrySet()) {
 			entry.getValue().removeAll(toRemove);
 		}
-
-		certificateAuthorities.removeAll(toRemove);
 
 		for (KeyEntry entry : keys) {
 			onHostKeyRemoved(getNames(entry.getNames()), entry.getKey());
@@ -451,7 +439,7 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 
 		Set<String> resolvedNames = resolveNames(host);
 
-		for (KeyEntry entry : revokedEntries) {
+		for (RevokedEntry entry : entries.stream().filter(ke -> ke instanceof RevokedEntry).map(ke -> (RevokedEntry) ke).toList()) {
 			if (entry.validate(pk, resolvedNames.toArray(new String[0]))) {
 				onRevokedKey(host, pk);
 				return false;
@@ -487,7 +475,7 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 
 		
 		if (pk instanceof OpenSshCertificate) {
-			for (CertAuthorityEntry ca : certificateAuthorities) {
+			for (CertAuthorityEntry ca : entries.stream().filter(ke -> ke instanceof CertAuthorityEntry).map(ke -> (CertAuthorityEntry) ke).toList()) {
 				if (ca.validate(pk, resolvedNames.toArray(new String[0]))) {
 					return true;
 				}
@@ -495,7 +483,7 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 		}
 
 		var existingKeys = new ArrayList<SshPublicKey>();
-		for(KeyEntry k : keyEntries) {
+		for(KeyEntry k : getKeyEntries()) {
 			if(k.matchesHost(resolvedNames.toArray(new String[0]))) {
 				if(k.getKey().equals(pk)) {
 					return true;
@@ -506,7 +494,7 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 		}
 		
 		if(existingKeys.size() > 0) {
-			onHostKeyMismatch(host, null, pk);
+			onHostKeyMismatch(host, existingKeys, pk);
 		} else {
 
 			// The host is unknown os ask the user
@@ -945,10 +933,6 @@ public class KnownHostsKeyVerification implements HostKeyVerification, HostKeyUp
 
 	public void setUseReverseDNS(boolean value) {
 		this.useReverseDNS = value;
-	}
-
-	public Set<KeyEntry> getKeyEntries() {
-		return keyEntries;
 	}
 
 	@Override

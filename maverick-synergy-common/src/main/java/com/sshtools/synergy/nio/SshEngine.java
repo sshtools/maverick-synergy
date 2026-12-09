@@ -1199,7 +1199,7 @@ public class SshEngine {
 					if(Log.isInfoEnabled())
 						Log.info("Accept event fired but no socket was accepted");
 					
-					return true;
+					return !((ServerSocketChannel) key.channel()).isOpen();
 				}
 			} catch (Throwable ex) {
 				if(Log.isInfoEnabled())

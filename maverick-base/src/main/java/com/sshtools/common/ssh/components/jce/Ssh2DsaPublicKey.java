@@ -51,6 +51,9 @@ import com.sshtools.common.util.Utils;
  */
 public class Ssh2DsaPublicKey implements SshDsaPublicKey {
 
+	private static final int MAX_DSA_MODULUS_BITS = 3072;
+	private static final int MAX_DSA_SUBGROUP_BITS = 256;
+
 	private static final String ALGORITHM = "ssh-dss";
 	
 	public static class Ssh2DsaPublicKeyFactory implements SshPublicKeyFactory<Ssh2DsaPublicKey> {
@@ -87,6 +90,7 @@ public class Ssh2DsaPublicKey implements SshDsaPublicKey {
 	public Ssh2DsaPublicKey(BigInteger p, BigInteger q, BigInteger g,
 			BigInteger y) throws NoSuchAlgorithmException,
 			InvalidKeySpecException {
+		validateParameters(p, q, g, y);
 
 		KeyFactory keyFactory = JCEProvider
 				.getProviderForAlgorithm(JCEAlgorithms.JCE_DSA) == null ? KeyFactory
@@ -196,6 +200,7 @@ public class Ssh2DsaPublicKey implements SshDsaPublicKey {
 			BigInteger q = bar.readBigInteger();
 			BigInteger g = bar.readBigInteger();
 			BigInteger y = bar.readBigInteger();
+			validateParameters(p, q, g, y);
 			dsaKey = new DSAPublicKeySpec(y, p, q, g);
 
 			KeyFactory kf = JCEProvider
@@ -215,6 +220,22 @@ public class Ssh2DsaPublicKey implements SshDsaPublicKey {
 		}
 		
 		return this;
+	}
+
+	static void validateParameters(BigInteger p, BigInteger q, BigInteger g, BigInteger y)
+			throws InvalidKeySpecException {
+		BigInteger[] parameters = { p, q, g, y };
+		for (BigInteger parameter : parameters) {
+			if (parameter == null || parameter.signum() <= 0
+					|| parameter.bitLength() > (parameter == q
+							? MAX_DSA_SUBGROUP_BITS : MAX_DSA_MODULUS_BITS)) {
+				throw new InvalidKeySpecException("DSA parameter outside permitted bounds");
+			}
+		}
+		if (q.compareTo(p) >= 0 || g.compareTo(p) >= 0 || y.compareTo(p) >= 0
+				|| g.equals(BigInteger.ONE) || y.equals(BigInteger.ONE)) {
+			throw new InvalidKeySpecException("Invalid DSA parameter relationship");
+		}
 	}
 
 	/**

@@ -53,6 +53,7 @@ import com.sshtools.common.files.nio.AbstractFileURI;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.permissions.PermissionDeniedException;
 import com.sshtools.common.policy.ClassLoaderPolicy;
+import com.sshtools.common.shell.ShellPolicy;
 import com.sshtools.common.ssh.SshConnection;
 import com.sshtools.common.util.Utils;
 import com.sshtools.server.AgentForwardingChannel;
@@ -124,11 +125,16 @@ public class VirtualShellNG extends SessionChannelNG {
 
 	@Override
 	protected void changeWindowDimensions(int cols, int rows, int width, int height) {
-
-		console.getTerminal().setSize(new Size(cols, rows));
+		int safeCols = TerminalSafety.dimension(cols, TerminalSafety.DEFAULT_COLUMNS);
+		int safeRows = TerminalSafety.dimension(rows, TerminalSafety.DEFAULT_ROWS);
+		env.put("COLS", safeCols);
+		env.put("ROWS", safeRows);
+		if (console != null) {
+			console.getTerminal().setSize(new Size(safeCols, safeRows));
+		}
 
 		for (WindowSizeChangeListener l : listeners) {
-			l.newSize(rows, cols);
+			l.newSize(safeRows, safeCols);
 		}
 	}
 
@@ -190,7 +196,9 @@ public class VirtualShellNG extends SessionChannelNG {
 					system(false).
 					streams(getInputStream(), getOutputStream()).
 					type(env.getOrDefault("TERM", "ansi").toString()).
-					size(new Size(env.getOrDefault("COLS", 80), env.getOrDefault("ROWS", 80))).
+					size(new Size(
+							TerminalSafety.dimension(env.getOrDefault("COLS", TerminalSafety.DEFAULT_COLUMNS), TerminalSafety.DEFAULT_COLUMNS),
+							TerminalSafety.dimension(env.getOrDefault("ROWS", TerminalSafety.DEFAULT_ROWS), TerminalSafety.DEFAULT_ROWS))).
 					encoding(Charset.forName("UTF-8")).
 					attributes(attrs).build();
 
@@ -227,13 +235,29 @@ public class VirtualShellNG extends SessionChannelNG {
 	@Override
 	protected boolean allocatePseudoTerminal(String term, int cols, int rows, int width, int height, TerminalModes modes) {
 
-			env.put("TERM", term);
-			env.put("COLS", cols);
-			env.put("ROWS", rows);
+			env.put("TERM", TerminalSafety.display(term, 64));
+			env.put("COLS", TerminalSafety.dimension(cols, TerminalSafety.DEFAULT_COLUMNS));
+			env.put("ROWS", TerminalSafety.dimension(rows, TerminalSafety.DEFAULT_ROWS));
 			env.put("PTYMODES", modes);
 			this.modes = modes;
 
 			return true;
+	}
+
+	@Override
+	protected void onChannelClosed() {
+		try {
+			if (shell != null) {
+				shell.cancelBackgroundJobs();
+			}
+			if (terminal != null) {
+				terminal.close();
+			}
+		} catch (IOException e) {
+			Log.warn("Failed to close virtual terminal.", e);
+		} finally {
+			super.onChannelClosed();
+		}
 	}
 
 	@Override
@@ -294,7 +318,7 @@ public class VirtualShellNG extends SessionChannelNG {
 
 		private void processInCommandCompletion(LineReader reader, ParsedLine line, List<Candidate> candidates) {
 			@SuppressWarnings("unchecked")
-			List<Candidate> tmp = (List<Candidate>) console.getEnvironment().get("_COMPLETIONS");
+			List<Candidate> tmp = (List<Candidate>) console.getEnvironment().remove("_COMPLETIONS");
 			if(Objects.nonNull(tmp)) {
 				candidates.addAll(tmp);
 			}
@@ -307,7 +331,7 @@ public class VirtualShellNG extends SessionChannelNG {
 				/**
 				 * This is a possible command
 				 */
-				for(String cmd : commandFactory.getSupportedCommands()) {
+				for(String cmd : commandFactory.getPermittedCommands(con)) {
 					candidates.add(new Candidate(cmd));
 				}
 				break;
@@ -316,8 +340,26 @@ public class VirtualShellNG extends SessionChannelNG {
 				 * Defer to command about to be executed
 				 */
 				try {
+					String commandName = line.words().get(0);
+					if (!getContext().getPolicy(ShellPolicy.class).checkCommandPermission(
+							con, commandName)) {
+						return;
+					}
+					if (!commandFactory.isCommandPermitted(commandName, con)) {
+						return;
+					}
 					ShellCommand cmd = commandFactory.createCommand(line.words().get(0), con);
-					cmd.complete(reader, line, candidates);
+					VirtualConsole previous = VirtualConsole.getCurrentConsole();
+					try {
+						VirtualConsole.setCurrentConsole(console);
+						cmd.complete(reader, line, candidates);
+					} finally {
+						if (previous == null) {
+							VirtualConsole.clearCurrentConsole();
+						} else {
+							VirtualConsole.setCurrentConsole(previous);
+						}
+					}
 				} catch(UnsupportedCommandException e) {
 				}
 			}
@@ -325,6 +367,7 @@ public class VirtualShellNG extends SessionChannelNG {
 
 		@Override
 		public void commandStarted(Command cmd, String[] args, VirtualConsole console) {
+			console.getEnvironment().remove("_COMPLETIONS");
 			inCommand.set(true);
 			this.currentCommand = cmd;
 		}
@@ -333,6 +376,7 @@ public class VirtualShellNG extends SessionChannelNG {
 		public void commandFinished(Command cmd, String[] args, VirtualConsole console) {
 			inCommand.set(false);
 			this.currentCommand = null;
+			console.getEnvironment().remove("_COMPLETIONS");
 		}
 
 	}

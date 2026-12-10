@@ -51,7 +51,7 @@ public class VirtualMappedFile extends VirtualFileObject {
 		toActualPath(path);
 
 		init(parentMount.getActualFileFactory()
-				.getFile(toActualPath(path)));
+				.getFile(parentMount.getRelativePath(path)));
 
 		absolutePath = toVirtualPath(super.getAbsolutePath());
 		// canonicalPath = toVirtualPath(super.getCanonicalPath());
@@ -190,13 +190,40 @@ public class VirtualMappedFile extends VirtualFileObject {
 	public void moveTo(AbstractFile target) throws IOException,
 			PermissionDeniedException {
 
-		if (target instanceof VirtualMappedFile) {
-			super.moveTo(((VirtualMappedFile) target).file);
-		} else {
-			super.moveTo(target);
+		AbstractFile actualTarget = target;
+		if (target instanceof VirtualFile) {
+			actualTarget = ((VirtualFile) target).resolveFile();
 		}
+		ensureWithinMount(resolveFile(), parentMount);
+		ensureWithinMount(actualTarget, target instanceof VirtualFileObject
+				? ((VirtualFileObject) target).parentMount : parentMount);
+		super.moveTo(actualTarget);
 		
 		target.refresh();
+	}
+
+	private static void ensureWithinMount(AbstractFile target, VirtualMount mount)
+			throws IOException, PermissionDeniedException {
+		AbstractFile root = mount.getActualFileFactory().getFile("");
+		String rootPath = canonicalPath(root);
+		String targetPath = canonicalPath(target);
+		String rootWithSlash = rootPath.endsWith("/") ? rootPath : rootPath + "/";
+		if (!targetPath.equals(rootPath) && !targetPath.startsWith(rootWithSlash)) {
+			throw new PermissionDeniedException("The operation target is outside its mount root");
+		}
+	}
+
+	private static String canonicalPath(AbstractFile file)
+			throws IOException, PermissionDeniedException {
+		try {
+			return file.getCanonicalPath().replace('\\', '/');
+		} catch (IOException | PermissionDeniedException e) {
+			AbstractFile parent = file.getParentFile();
+			if (parent == null) {
+				return file.getAbsolutePath().replace('\\', '/');
+			}
+			return canonicalPath(parent) + "/" + file.getName();
+		}
 	}
 
 	private String toActualPath(String virtualPath) throws IOException,
@@ -244,10 +271,7 @@ public class VirtualMappedFile extends VirtualFileObject {
 				Log.trace("                     Mount: {} ", securemount);
 			}
 
-			String canonical = canonicalise(path);
-
-			AbstractFile f2 = parentMount.getActualFileFactory().getFile(
-					securemount);
+			AbstractFile f2 = parentMount.getActualFileFactory().getFile("");
 			
 			/**
 			 * LDP - Ensure both paths are treated the same for canonical purposes
@@ -256,7 +280,17 @@ public class VirtualMappedFile extends VirtualFileObject {
 			 */
 //			containsDotDot = securemount.indexOf("..") > -1
 			
-			String canonical2 = canonicalise(f2.getAbsolutePath());
+			String canonical2 = canonicalPath(f2);
+			String lexical = canonicalise(path);
+			String lexicalRoot = canonicalise(f2.getAbsolutePath());
+			if (!lexical.equals(lexicalRoot)
+					&& !lexical.startsWith(lexicalRoot.endsWith("/") ? lexicalRoot : lexicalRoot + "/")) {
+				throw new FileNotFoundException("Path " + path + " could not be found");
+			}
+			String relative = lexical.equals(lexicalRoot) ? ""
+					: lexical.substring(lexicalRoot.length()).replaceFirst("^/+", "");
+			AbstractFile candidate = parentMount.getActualFileFactory().getFile(relative);
+			String canonical = canonicalPath(candidate);
 
 			if (!canonical2.endsWith("/")) {
 				canonical2 += "/";

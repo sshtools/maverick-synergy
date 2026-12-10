@@ -23,10 +23,14 @@ package com.sshtools.server.vsession.commands;
  */
 
 import java.io.IOException;
+import java.util.Objects;
 
 import com.sshtools.common.ssh.SshConnection;
+import com.sshtools.common.shell.ShellPolicy;
+import com.sshtools.common.shell.ShellPolicy.ShellPermission;
 import com.sshtools.server.vsession.AbstractUUIDCommand;
 import com.sshtools.server.vsession.VirtualConsole;
+import com.sshtools.server.vsession.TerminalSafety;
 
 public class Kill extends AbstractUUIDCommand {
 	public Kill() {
@@ -35,7 +39,9 @@ public class Kill extends AbstractUUIDCommand {
 	}
 
 	public void run(String[] args, VirtualConsole console) throws IOException {
-
+		if (!console.getConnection().isAuthenticated()) {
+			throw new IOException("Not authenticated");
+		}
 		if (args.length < 2) {
 			throw new IOException("Not enough arguments.");
 		} else {
@@ -46,8 +52,17 @@ public class Kill extends AbstractUUIDCommand {
 				}
 				catch(NumberFormatException nfe) {
 					SshConnection connection = console.getConnection().getConnectionManager().getConnectionById(args[i]);
-					if(connection!=null)
-						connection.disconnect("Killed by " + console.getConnection().getUsername());
+					if(connection != null) {
+						boolean sameUser = Objects.equals(
+								console.getConnection().getUsername(), connection.getUsername());
+						boolean administrative = console.getContext().getPolicy(ShellPolicy.class)
+								.check(console.getConnection(), ShellPermission.ADMINISTRATIVE);
+						if (!connection.isAuthenticated() || (!sameUser && !administrative)) {
+							throw new IOException("Permission denied for connection");
+						}
+						connection.disconnect("Killed by "
+								+ TerminalSafety.display(console.getConnection().getUsername(), 64));
+					}
 				}
 			}				
 		}

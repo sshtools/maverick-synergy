@@ -1145,6 +1145,7 @@ public class SshEngine {
 				sc = ((ServerSocketChannel) key.channel()).accept();
 
 				if (sc != null) {
+					long acceptedTimeNanos = System.nanoTime();
 					
 					ProtocolContext protocolContext = li.getContextFactory().createContext(context, sc);
 					
@@ -1188,6 +1189,7 @@ public class SshEngine {
 		        			context, 
 		        			sc.socket().getLocalSocketAddress(), 
 		        			sc.socket().getRemoteSocketAddress());
+					connection.setAcceptedTimeNanos(acceptedTimeNanos);
 		        	ProtocolEngine e = protocolContext.createEngine(new ConnectRequestFuture());
 		            connection.initialize(e, SshEngine.this, sc);
 		        	registerHandler(connection, sc);

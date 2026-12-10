@@ -24,9 +24,13 @@ package com.sshtools.common.sftp.extensions;
 
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
+import java.util.Date;
 
+import com.sshtools.common.files.UploadQuota;
 import com.sshtools.common.permissions.PermissionDeniedException;
+import com.sshtools.common.policy.FileSystemPolicy;
 import com.sshtools.common.sftp.AbstractFileSystem;
+import com.sshtools.common.sftp.SftpStatusEventException;
 import com.sshtools.common.sftp.SftpSubsystem;
 import com.sshtools.common.util.ByteArrayReader;
 
@@ -47,8 +51,34 @@ public class CopyFileSftpExtension extends AbstractSftpExtension {
 			boolean overwrite = msg.readBoolean();
 			
 			AbstractFileSystem fs = sftp.getFileSystem();
-			
-			fs.copyFile(source, destination, overwrite);
+			long planned = fs.copyFileLength(source, destination);
+			Date started = new Date();
+			sftp.authorizeSftpRead(source, null, planned);
+			sftp.authorizeSftpWrite(destination, null, planned);
+			FileSystemPolicy policy = sftp.getContext().getPolicy(FileSystemPolicy.class);
+			boolean quotaReserved = false;
+			boolean copied = false;
+			try {
+				if (policy.hasUploadQuota()) {
+					if (!UploadQuota.reserve(sftp.getConnection(), policy.getConnectionUploadQuota(), planned)) {
+						throw new IOException("User upload quota exceeded");
+					}
+					quotaReserved = true;
+				}
+				long actual = fs.copyFile(source, destination, overwrite, planned);
+				copied = true;
+				if (quotaReserved && planned > actual) {
+					UploadQuota.rollback(sftp.getConnection(), planned - actual);
+					quotaReserved = false;
+				}
+				sftp.accountSftpTransfer(source, null, actual, false, started, null);
+				sftp.accountSftpTransfer(destination, null, actual, true, started, null);
+			} catch (IOException | PermissionDeniedException | RuntimeException ex) {
+				if (quotaReserved && !copied) {
+					UploadQuota.rollback(sftp.getConnection(), planned);
+				}
+				throw ex;
+			}
 			
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_OK, "The copy-file operation completed.");
 			
@@ -58,6 +88,10 @@ public class CopyFileSftpExtension extends AbstractSftpExtension {
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_FAILURE, e.getMessage());
 		} catch (PermissionDeniedException e) {
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_PERMISSION_DENIED, e.getMessage());
+		} catch (SftpStatusEventException e) {
+			sftp.sendStatusMessage(requestId, e.getStatus(), e.getMessage());
+		} catch (RuntimeException e) {
+			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_FAILURE, e.getMessage());
 		}
 	}
 

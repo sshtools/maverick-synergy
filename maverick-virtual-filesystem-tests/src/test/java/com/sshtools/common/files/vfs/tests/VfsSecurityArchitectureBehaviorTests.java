@@ -105,13 +105,12 @@ public class VfsSecurityArchitectureBehaviorTests {
                 new VirtualMountTemplate("/shared", childLower.toString(), nio(childLower, false), false));
 
         VirtualMappedFile mixed = asMapped(factory.getFile("/Shared/x.txt"));
-        assertEquals("/", mixed.getParentMount().getMount());
-
         boolean aliasVisible = Files.exists(parentRoot.resolve("Shared").resolve("x.txt"));
         if (aliasVisible) {
+            assertEquals("/shared", mixed.getParentMount().getMount());
             assertEquals("child-data", readString(mixed.resolveFile()));
             assertTrue(normalize(mixed.resolveFile().getAbsolutePath())
-                    .startsWith(normalize(parentRoot.resolve("Shared").toString())));
+                    .startsWith(normalize(childLower.toString())));
         }
         else {
             Assume.assumeTrue("Physical aliasing through case-folding is not available on this filesystem", false);
@@ -203,20 +202,13 @@ public class VfsSecurityArchitectureBehaviorTests {
         VirtualFileFactory rootOnly = new VirtualFileFactory(
                 new VirtualMountTemplate("/", parentRoot.toString(), nio(parentRoot, false), false));
 
-        VirtualMappedFile rootOnlyLink = asMapped(rootOnly.getFile("/link/secret.txt"));
-        assertEquals("/", rootOnlyLink.getParentMount().getMount());
-        String rootOnlyContent = readString(rootOnlyLink.resolveFile());
+        assertMountEscapeDenied(rootOnly, "/link/secret.txt");
 
         VirtualFileFactory withChild = new VirtualFileFactory(
                 new VirtualMountTemplate("/", parentRoot.toString(), nio(parentRoot, false), false),
                 new VirtualMountTemplate("/shared", outsideRoot.toString(), nio(outsideRoot, false), false));
 
-        VirtualMappedFile withChildLink = asMapped(withChild.getFile("/link/secret.txt"));
-        assertEquals("/", withChildLink.getParentMount().getMount());
-        String withChildContent = readString(withChildLink.resolveFile());
-
-        assertEquals(rootOnlyContent, withChildContent);
-        assertEquals("outside-secret", withChildContent);
+        assertMountEscapeDenied(withChild, "/link/secret.txt");
     }
 
     @Test
@@ -230,20 +222,13 @@ public class VfsSecurityArchitectureBehaviorTests {
 
         VirtualFileFactory withoutShared = new VirtualFileFactory(
                 new VirtualMountTemplate("/", parentRoot.toString(), nio(parentRoot, false), false));
-        VirtualMappedFile noShared = asMapped(withoutShared.getFile("/link/x.txt"));
-        assertEquals("/", noShared.getParentMount().getMount());
-        String noSharedContent = readString(noShared.resolveFile());
+        assertMountEscapeDenied(withoutShared, "/link/x.txt");
 
         VirtualFileFactory withShared = new VirtualFileFactory(
                 new VirtualMountTemplate("/", parentRoot.toString(), nio(parentRoot, false), false),
                 new VirtualMountTemplate("/shared", childRoot.toString(),
                         new ReadOnlyFileFactory(nio(childRoot, false)), false));
-        VirtualMappedFile withSharedFile = asMapped(withShared.getFile("/link/x.txt"));
-        assertEquals("/", withSharedFile.getParentMount().getMount());
-        String withSharedContent = readString(withSharedFile.resolveFile());
-
-        assertEquals("child-data", noSharedContent);
-        assertEquals(noSharedContent, withSharedContent);
+        assertMountEscapeDenied(withShared, "/link/x.txt");
     }
 
     private static void assertRelativeResult(VirtualFileFactory factory, String input,
@@ -251,6 +236,14 @@ public class VfsSecurityArchitectureBehaviorTests {
         VirtualMappedFile mapped = asMapped(factory.getFile(input));
         assertEquals(expectedVirtualPath, mapped.getAbsolutePath());
         assertEquals(expectedMount, mapped.getParentMount().getMount());
+    }
+
+    private static void assertMountEscapeDenied(VirtualFileFactory factory, String path) throws Exception {
+        try {
+            factory.getFile(path);
+            org.junit.Assert.fail("Expected mount-boundary escape to be denied: " + path);
+        } catch (com.sshtools.common.permissions.PermissionDeniedException expected) {
+        }
     }
 
     private static NioFileFactory nio(Path home, boolean sandbox) {

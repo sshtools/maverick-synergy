@@ -140,22 +140,25 @@ public interface AbstractFile {
 	}
 	
 	default void copyFrom(AbstractFile src) throws IOException, PermissionDeniedException {
-
-		if(src.isDirectory()) {
-			createFolder();
-			for(var f : src.getChildren()) {
-				resolveFile(f.getName()).copyFrom(f);
-			}
-		} else if(src.isFile()) {
-			try(var in = src.getInputStream()) {
-				try(var out = getOutputStream()) {
-					in.transferTo(out);
+		boolean root = FileCopyGuard.enter(src, this);
+		try {
+			if(src.isDirectory()) {
+				createFolder();
+				for(var f : src.getChildren()) {
+					resolveFile(f.getName()).copyFrom(f);
 				}
+			} else if(src.isFile()) {
+				try(var in = src.getInputStream()) {
+					try(var out = getOutputStream()) {
+						in.transferTo(out);
+					}
+				}
+			} else {
+				throw new IOException("Cannot copy object that is not directory or a regular file");
 			}
-		} else {
-			throw new IOException("Cannot copy object that is not directory or a regular file");
+		} finally {
+			FileCopyGuard.exit(root);
 		}
-	
 	}
 
 	default void moveTo(AbstractFile target) throws IOException, PermissionDeniedException {

@@ -64,8 +64,11 @@ public abstract class AbstractDigestExtension extends AbstractSftpExtension {
 		try {
 			return doHash(algorithm, handle, startOffset, length, sftp);
 		} finally {
-			fs.closeFile(handle);
-			fs.freeHandle(handle);
+			try {
+				fs.closeFile(handle);
+			} finally {
+				fs.freeHandle(handle);
+			}
 		}
 	}
 	
@@ -86,6 +89,9 @@ public abstract class AbstractDigestExtension extends AbstractSftpExtension {
 		}
 
 		Digest digest = (Digest) JCEComponentManager.getInstance().supportedDigests().getInstance(ALGOS.get(algorithm));
+		if (length == 0) {
+			return digest.doFinal();
+		}
 		int read;
 		long total = 0L;
 		do {
@@ -101,8 +107,14 @@ public abstract class AbstractDigestExtension extends AbstractSftpExtension {
 				if(total == 0) {
 					throw new EOFException();
 				}
+				if (read == 0) {
+					throw new IOException("Hash source made no progress");
+				}
 			}
-		} while(read > -1 && (length==0 || total < length));
+		} while(read > -1 && total < length);
+		if (total != length) {
+			throw new EOFException("File changed before the requested hash range was read");
+		}
 		return digest.doFinal();
 	}
 	

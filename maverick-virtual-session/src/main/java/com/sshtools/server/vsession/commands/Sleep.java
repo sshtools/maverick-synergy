@@ -27,6 +27,7 @@ import java.io.IOException;
 import com.sshtools.server.vsession.ShellCommand;
 import com.sshtools.server.vsession.UsageHelper;
 import com.sshtools.server.vsession.VirtualConsole;
+import com.sshtools.server.vsession.VirtualSessionPolicy;
 
 public class Sleep extends ShellCommand {
 
@@ -51,24 +52,34 @@ public class Sleep extends ShellCommand {
 		String ts = args[1];
 		char t = ts.charAt(ts.length() - 1);
 		if (t == 'M') {
-			ts = ts.substring(ts.length() - 1);
+			ts = ts.substring(0, ts.length() - 1);
 			mult = 1;
 		} else if (t == 's') {
-			ts = ts.substring(ts.length() - 1);
+			ts = ts.substring(0, ts.length() - 1);
 			mult = 1000;
 		} else if (t == 'm') {
-			ts = ts.substring(ts.length() - 1);
+			ts = ts.substring(0, ts.length() - 1);
 			mult = 60000;
 		} else if (t == 'h') {
-			ts = ts.substring(ts.length() - 1);
+			ts = ts.substring(0, ts.length() - 1);
 			mult = 3600000;
 		} else if (t == 'd') {
-			ts = ts.substring(ts.length() - 1);
+			ts = ts.substring(0, ts.length() - 1);
 			mult = 3600000 * 24;
 		}
 		try {
-			Thread.sleep(Long.parseLong(ts) * mult);
-		} catch (Exception e) {
+			long amount = Long.parseLong(ts);
+			if (amount < 0 || amount > Long.MAX_VALUE / mult) {
+				throw new IllegalArgumentException("Invalid sleep duration");
+			}
+			long duration = amount * mult;
+			long maximum = console.getContext().getPolicy(VirtualSessionPolicy.class).getMaxBlockingMilliseconds();
+			if (duration > maximum) {
+				throw new IllegalArgumentException("Sleep duration exceeds the session limit");
+			}
+			Thread.sleep(duration);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
 			console.println("Interrupted");
 		}
 	}

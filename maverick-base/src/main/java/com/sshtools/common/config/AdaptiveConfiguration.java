@@ -53,11 +53,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
 
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.ssh.SecureComponent;
@@ -150,7 +150,15 @@ public class AdaptiveConfiguration {
 	public static final String ISOLATED_COMP = "IsolatedCompression";
 	public static final String ISOLATED_PUBLIC_KEY = "IsolatedPublicKey";
 
-	private static final Map<String, AdaptiveConfiguration> instances = new ConcurrentHashMap<>();
+	private static final int MAX_INSTANCES = 64;
+	private static final int MAX_CACHED_VALUES = 1024;
+	private static final Map<String, AdaptiveConfiguration> instances = new LinkedHashMap<>(16, 0.75f, true) {
+		private static final long serialVersionUID = 1L;
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, AdaptiveConfiguration> eldest) {
+			return size() > MAX_INSTANCES;
+		}
+	};
 	private static final Set<String> multipleConfigKeys = new HashSet<>(Arrays.asList(
 			HOST_KEY, PORT, LISTEN_ADDRESS, USER, VIRTUAL_MOUNT));
 
@@ -158,7 +166,7 @@ public class AdaptiveConfiguration {
 	private Map<String, String[]> multipleConfig = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 	private Map<String, Map<String, String>> patternConfigs = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 	private File configFile;
-	private Map<String, String> cachedValues = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	private Map<String, String> cachedValues;
 
 	private AdaptiveConfiguration(String filename) throws IOException, SshException {
 		this.configFile = new File(filename);
@@ -171,31 +179,41 @@ public class AdaptiveConfiguration {
 	}
 
 	public static AdaptiveConfiguration getConfiguration(String filename) throws IOException, SshException {
-		return instances.computeIfAbsent(filename, f -> {
-			try {
-				return new AdaptiveConfiguration(f);
-			} catch (IOException | SshException e) {
-				Log.error("Failed to initialize AdaptiveConfiguration for " + f, e);
-				throw new RuntimeException(e);
-			}
-		});
+		return getConfigurationCached(filename);
 	}
 	
 	public static AdaptiveConfiguration getConfiguration(Path path) throws IOException, SshException {
-		return instances.computeIfAbsent(path.toAbsolutePath().toString(), f -> {
-			try {
-				return new AdaptiveConfiguration(f);
-			} catch (IOException | SshException e) {
-				Log.error("Failed to initialize AdaptiveConfiguration for " + f, e);
-				throw new RuntimeException(e);
-			}
-		});
+		return getConfigurationCached(path.toAbsolutePath().toString());
 	}
 
-	public void resetConfiguration() throws IOException, SshException {
+	private static AdaptiveConfiguration getConfigurationCached(String filename) throws IOException, SshException {
+		synchronized (instances) {
+			AdaptiveConfiguration cached = instances.get(filename);
+			if (cached != null) {
+				return cached;
+			}
+			try {
+				AdaptiveConfiguration created = new AdaptiveConfiguration(filename);
+				instances.put(filename, created);
+				return created;
+			} catch (IOException | SshException e) {
+				Log.error("Failed to initialize AdaptiveConfiguration for " + filename, e);
+				throw new RuntimeException(e);
+			}
+		}
+	}
+
+	public synchronized void resetConfiguration() throws IOException, SshException {
 		globalConfig = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+		multipleConfig = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 		patternConfigs = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-		cachedValues = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+		cachedValues = new LinkedHashMap<>(32, 0.75f, true) {
+			private static final long serialVersionUID = 1L;
+			@Override
+			protected synchronized boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+				return size() > MAX_CACHED_VALUES;
+			}
+		};
 
 		if (configFile.exists()) {
 			try (InputStream in = new FileInputStream(configFile)) {
@@ -205,18 +223,21 @@ public class AdaptiveConfiguration {
 	}
 
 	private String generateCacheKey(String key, String... matches) {
-		if (matches.length > 0) {
-			StringBuilder buf = new StringBuilder();
-			buf.append(key);
-			buf.append("|");
-			buf.append(Utils.csv(matches));
-			return buf.toString();
+		StringBuilder buf = new StringBuilder(key.length() + 32);
+		appendCachePart(buf, key);
+		for (String match : matches) {
+			appendCachePart(buf, match);
 		}
-		return key;
+		return buf.toString();
 	}
 
-	private String cacheValue(String key, String value, String... matches) {
-		cachedValues.put(generateCacheKey(key, matches), value);
+	private void appendCachePart(StringBuilder buf, String value) {
+		String part = value == null ? "" : value;
+		buf.append(part.length()).append(':').append(part);
+	}
+
+	private synchronized String cacheValue(String key, String value, String... matches) {
+		((Map<String, String>) cachedValues).put(generateCacheKey(key, matches), value);
 		return value;
 	}
 
@@ -306,7 +327,7 @@ public class AdaptiveConfiguration {
 
 	public String createAlgorithmList(String supportedList, String key, String ident, String hostname, String... ignores) {
 		List<String> supported = Arrays.asList(supportedList.split(","));
-		String locallist = getPatternConfig(key, hostname, hostname);
+		String locallist = getPatternConfig(key, hostname);
 		if (Utils.isBlank(locallist)) {
 			locallist = getGlobalConfig(key);
 		}
@@ -324,7 +345,7 @@ public class AdaptiveConfiguration {
 	}
 
 	public String createAlgorithmList(ComponentFactory<?> factory, String key, String contextPreference, String ident, String hostname, String... ignores) {
-		String locallist = factory.filter(getPatternConfig(key, hostname, ident));
+		String locallist = factory.filter(getPatternConfig(key, hostname));
 		if (Utils.isBlank(locallist)) {
 			locallist = factory.filter(getGlobalConfig(key));
 		}
@@ -341,7 +362,7 @@ public class AdaptiveConfiguration {
 		return Utils.csv(results);
 	}
 
-	public String getPatternConfig(String key, String... values) {
+	public synchronized String getPatternConfig(String key, String... values) {
 		String cachedValue = cachedValues.get(generateCacheKey(key, values));
 		if (cachedValue != null) {
 			return cachedValue;
@@ -380,8 +401,9 @@ public class AdaptiveConfiguration {
 		return result;
 	}
 
-	public void clearPatternConfig(String pattern) {
+	public synchronized void clearPatternConfig(String pattern) {
 		patternConfigs.remove(pattern);
+		cachedValues.clear();
 	}
 
 	public void parsePatternConfig(String pattern, String config) throws IOException {
@@ -403,8 +425,9 @@ public class AdaptiveConfiguration {
 		}
 	}
 
-	public void setPatternConfig(String pattern, String key, String val) {
+	public synchronized void setPatternConfig(String pattern, String key, String val) {
 		patternConfigs.computeIfAbsent(pattern, k -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER)).put(key, val);
+		cachedValues.clear();
 	}
 
 	public void setPatternConfig(String pattern, String key, boolean val) {
@@ -455,7 +478,8 @@ public class AdaptiveConfiguration {
 		return tmp;
 	}
 
-	public void setGlobalConfig(String key, String val) {
+	public synchronized void setGlobalConfig(String key, String val) {
+		cachedValues.clear();
 		if (multipleConfigKeys.contains(key)) {
 			addMultipleConfig(key, val);
 		} else {
@@ -463,7 +487,7 @@ public class AdaptiveConfiguration {
 		}
 	}
 
-	private void addMultipleConfig(String key, String val) {
+	private synchronized void addMultipleConfig(String key, String val) {
 		List<String> v = new ArrayList<>(Arrays.asList(multipleConfig.getOrDefault(key, new String[0])));
 		v.add(val);
 		multipleConfig.put(key, v.toArray(new String[0]));
@@ -495,7 +519,7 @@ public class AdaptiveConfiguration {
 	}
 
 	public boolean getBoolean(String key, boolean defaultValue, String... match) {
-		String result = getPatternConfig(key, match);
+		String result = getAddressPatternConfig(key, match);
 		return (result == null) ? getBooleanOrDefault(key, defaultValue) : parseBoolean(result);
 	}
 
@@ -518,7 +542,7 @@ public class AdaptiveConfiguration {
 	}
 
 	public long getLong(String key, Long defaultValue, String... match) {
-		String result = getPatternConfig(key, match);
+		String result = getAddressPatternConfig(key, match);
 		return (result == null) ? getLongOrDefault(key, defaultValue) : Long.parseLong(result);
 	}
 
@@ -528,7 +552,7 @@ public class AdaptiveConfiguration {
 	}
 
 	public int getInt(String key, int defaultValue, String... match) {
-		String result = getPatternConfig(key, match);
+		String result = getAddressPatternConfig(key, match);
 		return (result == null) ? getIntOrDefault(key, defaultValue) : Integer.parseInt(result);
 	}
 
@@ -538,7 +562,7 @@ public class AdaptiveConfiguration {
 	}
 
 	public long getByteSize(String key, String defaultValue, String... match) {
-		String result = getPatternConfig(key, match);
+		String result = getAddressPatternConfig(key, match);
 		return (result != null) ? IOUtils.fromByteSize(result) : getByteSizeOrDefault(key, defaultValue);
 	}
 
@@ -548,12 +572,19 @@ public class AdaptiveConfiguration {
 	}
 
 	public String getProperty(String key, String defaultValue, String... match) {
-		String result = getPatternConfig(key, match);
+		String result = getAddressPatternConfig(key, match);
 		if (result != null) {
 			return result;
 		}
 		result = getGlobalConfig(key);
 		return (result == null) ? defaultValue : result;
+	}
+
+	private String getAddressPatternConfig(String key, String... match) {
+		if (match == null || match.length == 0) {
+			return getPatternConfig(key);
+		}
+		return getPatternConfig(key, match[0]);
 	}
 
 	public String getSecurityLevel(SecurityLevel securityLevel, String configurationDirective, ComponentFactory<?> factory) throws SshException {

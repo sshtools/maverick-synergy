@@ -42,6 +42,8 @@ import com.sshtools.synergy.ssh.SshContext;
  * This class implements a {@link SocketHandler} using a standard socket.
  */
 public class SocketConnection implements SocketHandler {
+
+	protected long acceptedTimeNanos = System.nanoTime();
 	
     private static final Integer SOCKET_QUEUE = ExecutorOperationQueues.generateUniqueQueue("SocketConnection.in");
     
@@ -79,6 +81,11 @@ public class SocketConnection implements SocketHandler {
      */
     public SocketConnection() {
     }
+
+	@Override
+	public void setAcceptedTimeNanos(long acceptedTimeNanos) {
+		this.acceptedTimeNanos = acceptedTimeNanos;
+	}
 
     /**
      * Initialize the socket with the protocol engine and the daemon process.

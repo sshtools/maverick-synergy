@@ -1,3 +1,31 @@
+Maverick Synergy 3.2.2 - TBC
+
+Bug Fixes
+  o Bounded and synchronized adaptive configuration caching, with stable typed keys and atomic invalidation after configuration changes. Client identification is now separated from host/address policy matching and cannot select security-sensitive algorithm or configuration lists.
+  o Hardened certificate authentication to require a valid, trusted user certificate, a matching non-empty principal, source-address validation, and supported critical options. Certificate signer-key recursion and trailing data are bounded, DSA public-key parameters are validated before JCE allocation, and certificate parsing rejects invalid or nested data.
+  o Private and host keys are now created through owner-only temporary files and atomically replaced with restrictive permissions. OpenSSH PEM encryption uses salted, iterative PBKDF2 PKCS#8 output, including verified Ed25519 encrypted and unencrypted round trips.
+  o Added one-shot TLS FINISHED and transport setup handling, raw TLS handshake deadlines, connection tracking/accounting, and repeated-completion regression coverage.
+  o Confined Commons VFS resolution beneath configured roots, rejecting backend/absolute URIs and encoded traversal. Mount routing now uses canonical backing identity; recursive copies cannot target self/descendant paths, and virtual mount roots cannot be moved.
+  o Cached and safely rotated transient RSA key-exchange keys instead of repeatedly generating them, and reject legacy encrypt-and-MAC CBC negotiation while preserving and regression-testing AEAD framing.
+  o Moved forwarding DNS resolution outside NIO processing, pinned the authorized resolved address for connection and bind operations, and required explicit destination grants. Added per-connection remote-forward listener limits and reliable listener cleanup.
+  o Bounded SFTP extension hash range, block, work, and reply sizes and always close filename-hash handles on success and failure. Copy, hash, rename, and filtered-directory extensions now perform the same authorization and accounting as standard SFTP operations.
+  o Added bounds and safe defaults for PTY columns, rows, pixels, and terminal modes.
+  o Read-only file adapters now reject write, create, append, truncate, and random-write operations; SFTP and SCP enforce writable permissions consistently.
+  o Bounded regex/glob filters by pattern length, complexity, and work, and restricted same-file aliases, overlapping ranges, and copy lengths with checked accounting.
+  o Limited virtual-session background jobs, bound ownership and cancellation to the shell, and require explicit administrative permission for cross-user commands and process termination.
+  o Virtual shell help and completion now enumerate only ShellPolicy-authorized commands and clear session completion state. The disks command resolves only virtual paths and cannot enumerate host roots.
+  o SCP now returns protocol-safe error messages, closes handles on failure, rejects self/descendant recursive destinations, and uses checked transfer-quota reservation with rollback.
+  o SFTP status replies now suppress backend exception details while retaining complete server-side diagnostics.
+  o Unknown RSA signature labels are rejected and SHA-1 is selected only for the exact `ssh-rsa` label.
+  o PROXY protocol v1 accepts exactly one header, only as the first preamble line, and applies validated relay state atomically.
+  o Restricted interpolated usernames and home-directory components, rejecting separators, traversal, controls, and invalid account characters before path construction.
+  o Sanitized connection and username fields before virtual terminal output and excluded unauthenticated entries.
+  o Added focused regression coverage for certificate authentication and parsing, TLS, forwarding, VFS confinement, read-only files, CBC rejection, SFTP extension accounting, username confinement, virtual sessions, and BC Ed25519/OpenSSH key round trips.
+
+=================
+=  HISTORY      =
+=================
+
 Maverick Synergy 3.2.1 - Dec 2, 2026
 
 Features
@@ -23,9 +51,6 @@ Bug Fixes
   o Fixed RSA key-exchange compatibility with standard JCE providers. RSA OAEP now uses `RSA/ECB/OAEPPadding` with explicit RFC 4432 SHA-256/MGF1-SHA-256 or SHA-1/MGF1-SHA-1 parameters, allowing RSA KEX to work without Bouncy Castle.
   o Replaced repeated KEX name-list suffix copying with bounded linear parsing. Empty entries and lists with excessive entry counts are rejected before algorithm negotiation, preventing pre-authentication quadratic processing from large KEXINIT lists.
   
-=================
-=  HISTORY      =
-=================
 
 Maverick Synergy 3.2.0 - Oct 7, 2026
 

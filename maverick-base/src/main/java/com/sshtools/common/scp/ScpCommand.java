@@ -25,9 +25,6 @@ package com.sshtools.common.scp;
 import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.nio.file.FileSystems;
-import java.nio.file.PathMatcher;
-import java.nio.file.Paths;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Date;
@@ -39,10 +36,12 @@ import com.sshtools.common.command.ExecutableCommand;
 import com.sshtools.common.events.Event;
 import com.sshtools.common.events.EventCodes;
 import com.sshtools.common.events.EventServiceImplementation;
+import com.sshtools.common.files.UploadQuota;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.permissions.PermissionDeniedException;
 import com.sshtools.common.policy.FileSystemPolicy;
 import com.sshtools.common.sftp.AbstractFileSystem;
+import com.sshtools.common.sftp.GlobSftpFileFilter;
 import com.sshtools.common.sftp.InvalidHandleException;
 import com.sshtools.common.sftp.PosixPermissions.PosixPermissionsBuilder;
 import com.sshtools.common.sftp.SftpFile;
@@ -364,18 +363,19 @@ public class ScpCommand extends AbstractExecutableCommand implements Runnable {
 	private void writeError(String msg, boolean serious) throws IOException {
 
 		exitCode = 1;
+		String clientMessage = serious ? "SCP operation failed" : "SCP request failed";
 
 		if (session.isClosed()) {
 			if(Log.isDebugEnabled())
 				Log.debug("SCP received error '{}' but session is closed so cannot inform client", msg);
 		} else {
 			if(Log.isDebugEnabled())
-				Log.debug("Sending error message '{}' to client (serious={})", msg, serious);
+				Log.debug("SCP status detail (server-only) '{}' (serious={})", msg, serious);
 
 			getOutputStream().write(serious ? (byte) 2 : (byte) 1);
-			getOutputStream().write(msg.getBytes());
+			getOutputStream().write(clientMessage.getBytes());
 
-			if (!msg.endsWith("\n")) {
+			if (!clientMessage.endsWith("\n")) {
 				getOutputStream().write("\n".getBytes());
 			}
 		}
@@ -420,8 +420,7 @@ public class ScpCommand extends AbstractExecutableCommand implements Runnable {
 					
 					// Build a string pattern that may be used to match
 					// wildcards
-					PathMatcher matcher =
-						    FileSystems.getDefault().getPathMatcher("glob:" + base);
+					GlobSftpFileFilter matcher = new GlobSftpFileFilter(base);
 
 					byte[] handle = null;
 					boolean eof = false;
@@ -441,7 +440,7 @@ public class ScpCommand extends AbstractExecutableCommand implements Runnable {
 									if (!files[i].getFilename().equals(".")
 											&& !files[i].getFilename().equals(
 													"..")) {
-										if (matcher.matches(Paths.get(files[i].getFilename()))) {
+										if (matcher.matches(files[i].getFilename())) {
 											if(Log.isDebugEnabled())
 												Log.debug("Matched");
 											found = true;
@@ -1012,9 +1011,13 @@ public class ScpCommand extends AbstractExecutableCommand implements Runnable {
 				builder.withSize(new UnsignedInteger64(cmdParts[1]));
 
 				byte[] handle = null;
-				long length = 0;
+				long length = Long.parseLong(cmdParts[1]);
+				if (length < 0) {
+					throw new IOException("Negative file length is not permitted");
+				}
 				Date started = new Date();
 				long count = 0;
+				boolean quotaReserved = false;
 				
 				SshConnection con = session.getConnection();
 				
@@ -1043,6 +1046,14 @@ public class ScpCommand extends AbstractExecutableCommand implements Runnable {
 										con));
 
 				try {
+					if(filePolicy != null && filePolicy.hasUploadQuota()) {
+						if(!UploadQuota.reserve(con, filePolicy.getConnectionUploadQuota(), length)) {
+							writeError("User quota will be exceeded");
+							throw new IOException("User quota will be exceeded");
+						}
+						quotaReserved = true;
+					}
+
 					targetPath = nfs.getRealPath(targetPath);
 					
 					if(Log.isDebugEnabled())
@@ -1061,7 +1072,6 @@ public class ScpCommand extends AbstractExecutableCommand implements Runnable {
 					writeOk();
 					
 					int read;
-					length = Long.parseLong(cmdParts[1]);
 					
 					fireEvent(
 							new Event(
@@ -1093,19 +1103,6 @@ public class ScpCommand extends AbstractExecutableCommand implements Runnable {
 					
 					if(Log.isDebugEnabled())
 						Log.debug("Reading from client");
-					
-					if(filePolicy != null && filePolicy.hasUploadQuota()) {
-						if(!con.containsProperty("uploadQuota")) {
-							con.setProperty("uploadQuota", Long.valueOf(0L));
-						}
-						Long quota = (Long) con.getProperty("uploadQuota");
-						if(quota + length > filePolicy.getConnectionUploadQuota()) {
-							writeError("User quota will be exceeded");
-							throw new IOException("User quota will be exceeded");
-						}
-						
-						con.setProperty("uploadQuota", Long.valueOf(quota + length));
-					}
 					
 					UnsignedInteger64 offset = new UnsignedInteger64(0);
 
@@ -1203,6 +1200,9 @@ public class ScpCommand extends AbstractExecutableCommand implements Runnable {
 					fireUploadErrorEvent(handle, targetPath, started, count, ex, con);
 					throw new IOException(ex.getMessage(), ex);
 				} finally {
+					if (quotaReserved && count < length) {
+						UploadQuota.rollback(con, length - count);
+					}
 					if (handle != null) {
 						try {
 							if(Log.isDebugEnabled())

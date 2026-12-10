@@ -45,7 +45,8 @@ public class ShellPolicy extends Permissions {
 	public enum ShellPermission implements Permission {
 		SHELL,
 		EXEC,
-		SUBSYSTEM;
+		SUBSYSTEM,
+		ADMINISTRATIVE;
 
 		@Override
 		public int nativeMask() {
@@ -54,6 +55,8 @@ public class ShellPolicy extends Permissions {
 				return ShellPolicy.SHELL;
 			case EXEC:
 				return ShellPolicy.EXEC;
+			case ADMINISTRATIVE:
+				return ShellPolicy.ADMINISTRATIVE;
 			default:
 				return ShellPolicy.SUBSYSTEM;
 			}
@@ -183,6 +186,11 @@ public class ShellPolicy extends Permissions {
 	 */
 	@Deprecated
 	public static final int SUBSYSTEM						  = 0x00004000;
+	/**
+	 * Explicit permission for commands that inspect or control sessions owned by
+	 * other users. This permission is deliberately not granted by default.
+	 */
+	public static final int ADMINISTRATIVE					  = 0x00008000;
 
 	/* TODO make all of these private + final, remove all deprecated setters at 3.3.x+ */
 	private Optional<Duration> sessionTimeout;
@@ -221,6 +229,15 @@ public class ShellPolicy extends Permissions {
 	@Deprecated(since = "3.2.0", forRemoval = true)
 	public final boolean checkPermission(SshConnection con, int perm, String... args) {
 		return assertPermission(con, perm, args);
+	}
+
+	/**
+	 * Check command execution without instantiating the command.
+	 */
+	public final boolean checkCommandPermission(SshConnection con, String command) {
+		return hasPermissionCheck()
+				? check(con, ShellPermission.EXEC, command)
+				: assertPermission(con, EXEC, command);
 	}
 	
 	/**

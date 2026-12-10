@@ -32,6 +32,11 @@ public final class SftpLimits {
 	public static final int MAX_OUTSTANDING_OPERATIONS = 256;
 	public static final int MAX_QUEUED_BYTES = 16 * 1024 * 1024;
 	public static final long MAX_EXTENSION_WORK_BYTES = 256L * 1024 * 1024;
+	public static final int MIN_HASH_BLOCK_SIZE = 1024;
+	public static final int MAX_HASH_BLOCK_SIZE = 1024 * 1024;
+	public static final int MAX_HASH_BLOCKS = 1024;
+	public static final int MAX_FILTER_PATTERN_LENGTH = 1024;
+	public static final int MAX_FILTER_NAME_LENGTH = 4096;
 
 	private SftpLimits() {
 	}

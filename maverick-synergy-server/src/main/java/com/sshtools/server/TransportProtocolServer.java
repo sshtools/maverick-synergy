@@ -23,6 +23,9 @@ package com.sshtools.server;
  */
 
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 
@@ -53,6 +56,8 @@ public final class TransportProtocolServer extends TransportProtocol<SshServerCo
 	String disconnectText;
 	boolean denyConnection = false;
 	private boolean serviceRequested;
+	private boolean negotiationLineReceived;
+	private boolean proxyDirectiveReceived;
 	
 	public TransportProtocolServer(SshServerContext sshContext, ConnectRequestFuture connectFuture) throws IOException, SshException {
 		super(sshContext, connectFuture);
@@ -63,6 +68,9 @@ public final class TransportProtocolServer extends TransportProtocol<SshServerCo
 	}
 	
 	private void processProxyProtocol(String tmp) throws IOException {
+		if (negotiationLineReceived || proxyDirectiveReceived) {
+			throw new IOException("PROXY protocol directive must be the first and only PROXY line");
+		}
 		
 		LoadBalancerPolicy policy = getContext().getPolicy(LoadBalancerPolicy.class);
 		
@@ -80,50 +88,94 @@ public final class TransportProtocolServer extends TransportProtocol<SshServerCo
 			}
 		}
 		
+		ProxyDirective directive;
 		try {
-			if(Log.isInfoEnabled()) {
-				Log.info(String.format("Parsing PROXY protocol string [%s]", tmp));
-			}
-			
-			String[] elements = tmp.split(" ");
-			if(elements.length < 6) {
-					if(Log.isInfoEnabled()) {
-						Log.info("Not enough parameters in PROXY statement");
-					}
-					return;
-			}
-			
-			if(!"TCP4".equals(elements[1]) && !"TCP6".equals(elements[1])) {
-				if(Log.isInfoEnabled()) {
-					Log.info("Unsupported TCP element {} in PROXY statement", elements[1]);
-				}
-				return;	
-			}
-	
-			String sourceAddress = elements[2].trim();
-			String targetAddress = elements[3].trim();
-			int sourcePort = Integer.parseInt(elements[4].trim());
-			int targetPort = Integer.parseInt(elements[5].trim());
-			
-			con.setRemoteAddress(InetSocketAddress.createUnresolved(sourceAddress, sourcePort));
-			con.setLocalAddress(InetSocketAddress.createUnresolved(targetAddress, targetPort));
-
-		} catch (Throwable e) {
-			Log.error("Failed to parse proxy protocol", e);
-			return;
+			directive = parseProxyProtocolLine(tmp);
+		} catch (IOException e) {
+			throw new IOException("Invalid PROXY protocol directive", e);
 		}
 
-		if(!policy.getIPPolicy().checkConnection(con.getRemoteIPAddress(), con.getLocalIPAddress())) {
+		if(!policy.getIPPolicy().checkConnection(directive.sourceAddress, directive.targetAddress)) {
 			throw new IOException(String.format("IP addresss is not allowed by Load Balancer IP Policy remoteAddress=%s localAddress=%s", 
-					con.getRemoteIPAddress(),
-					con.getLocalIPAddress()));
+					directive.sourceAddress,
+					directive.targetAddress));
 		}
+		con.setRemoteAddress(new InetSocketAddress(directive.sourceAddress, directive.sourcePort));
+		con.setLocalAddress(new InetSocketAddress(directive.targetAddress, directive.targetPort));
+		proxyDirectiveReceived = true;
 	}
 
 	@Override
 	protected void processNegotiationString(String value) throws IOException {
-		if(value.startsWith("PROXY")) {
+		boolean startsProxy = value.startsWith("PROXY");
+		if(startsProxy) {
 			processProxyProtocol(value);
+		} else if (!negotiationLineReceived) {
+			negotiationLineReceived = true;
+		}
+		if (startsProxy) {
+			negotiationLineReceived = true;
+		}
+	}
+
+	static ProxyDirective parseProxyProtocolLine(String value) throws IOException {
+		String[] elements = value.split(" ", -1);
+		if (elements.length != 6 || !"PROXY".equals(elements[0]) ||
+				!("TCP4".equals(elements[1]) || "TCP6".equals(elements[1]))) {
+			throw new IOException("Malformed PROXY TCP4/TCP6 directive");
+		}
+		boolean ipv4 = "TCP4".equals(elements[1]);
+		if (!isLiteralAddress(elements[2], ipv4) || !isLiteralAddress(elements[3], ipv4)) {
+			throw new IOException("PROXY address does not match its declared family");
+		}
+		int sourcePort = parseProxyPort(elements[4]);
+		int targetPort = parseProxyPort(elements[5]);
+		return new ProxyDirective(InetAddress.getByName(elements[2]), sourcePort,
+				InetAddress.getByName(elements[3]), targetPort);
+	}
+
+	private static boolean isLiteralAddress(String value, boolean ipv4) {
+		for (char c : value.toCharArray()) {
+			if (ipv4 ? !(Character.isDigit(c) || c == '.') :
+					!(Character.digit(c, 16) >= 0 || c == ':' || c == '.')) {
+				return false;
+			}
+		}
+		try {
+			InetAddress address = InetAddress.getByName(value);
+			return ipv4 ? address instanceof Inet4Address : address instanceof Inet6Address;
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	private static int parseProxyPort(String value) throws IOException {
+		if (value.isEmpty() || !value.chars().allMatch(Character::isDigit)) {
+			throw new IOException("Invalid PROXY port");
+		}
+		try {
+			int port = Integer.parseInt(value);
+			if (port < 0 || port > 65535) {
+				throw new IOException("PROXY port out of range");
+			}
+			return port;
+		} catch (NumberFormatException e) {
+			throw new IOException("PROXY port out of range", e);
+		}
+	}
+
+	static final class ProxyDirective {
+		final InetAddress sourceAddress;
+		final int sourcePort;
+		final InetAddress targetAddress;
+		final int targetPort;
+
+		ProxyDirective(InetAddress sourceAddress, int sourcePort,
+				InetAddress targetAddress, int targetPort) {
+			this.sourceAddress = sourceAddress;
+			this.sourcePort = sourcePort;
+			this.targetAddress = targetAddress;
+			this.targetPort = targetPort;
 		}
 	}
 	

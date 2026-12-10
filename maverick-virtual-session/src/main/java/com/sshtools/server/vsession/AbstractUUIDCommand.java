@@ -24,6 +24,8 @@ package com.sshtools.server.vsession;
 
 import java.util.List;
 
+import com.sshtools.common.shell.ShellPolicy;
+import com.sshtools.common.shell.ShellPolicy.ShellPermission;
 import com.sshtools.common.ssh.SshConnection;
 
 public abstract class AbstractUUIDCommand extends ShellCommand {
@@ -33,10 +35,16 @@ public abstract class AbstractUUIDCommand extends ShellCommand {
 	}
 
 	public int complete(String buffer, int cursor, List<String> candidates, VirtualConsole console) {
-		
+		SshConnection current = console.getConnection();
+		ShellPolicy policy = current.getContext().getPolicy(ShellPolicy.class);
+		if (!current.isAuthenticated() || !policy.check(current, ShellPermission.ADMINISTRATIVE)) {
+			return 0;
+		}
 		for(SshConnection c : console.getConnection().getConnectionManager().getAllConnections()) {
-			if(buffer==null || c.getUUID().startsWith(buffer)) {
-				candidates.add(c.getUUID());
+			String id = c.getUUID();
+			if(c.isAuthenticated() && id != null
+					&& (buffer==null || id.startsWith(buffer))) {
+				candidates.add(TerminalSafety.display(id, 128));
 			}
 		}
 		return 0;

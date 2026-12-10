@@ -31,6 +31,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -104,8 +105,8 @@ public class ForwardingPolicy extends Permissions {
 	/**
 	 * Default implementation of a {@link ForwardingValidator} that uses simple
 	 * <code>hostname[:port]</code> or <code>/path/to/socket</code> patterns to decide 
-	 * if a forwarding valid. Upon construction, this validator will allow any
-	 * target.
+	 * if a forwarding is valid. Connect targets are denied until explicitly
+	 * granted.
 	 * <p>
 	 * Note, this default implementations allows any {@link ForwardingRole#BIND}, the
 	 * grant rules only apply to {@link ForwardingRole#CONNECT}. 
@@ -144,7 +145,7 @@ public class ForwardingPolicy extends Permissions {
 		 * @return this for chaining
 		 */
 		public DefaultForwardingValidator grant(InetSocketAddress addr) {
-			return grant(addr.getAddress().getHostName() + ":" + addr.getPort());
+			return grant(addr.getHostString() + ":" + addr.getPort());
 		}
 		
 		/**
@@ -196,7 +197,7 @@ public class ForwardingPolicy extends Permissions {
 		 * @return this for chaining
 		 */
 		public DefaultForwardingValidator revoke(InetSocketAddress addr) {
-			return revoke(addr.getAddress().getHostName() + ":" + addr.getPort());
+			return revoke(addr.getHostString() + ":" + addr.getPort());
 		}
 		
 		/**
@@ -223,28 +224,33 @@ public class ForwardingPolicy extends Permissions {
 		@Override
 		public boolean validate(ForwardingType type, ForwardingRequest request, ForwardingRole role) {
 			if(role == ForwardingRole.CONNECT) {
-				boolean allow = permit.size() == 0;
-				if(!allow) {
-					if(request.protocol() == Protocol.TCP) {
-						String p = request.destinationAddress() + ":" + request.destinationPort();
-						String p2 = request.destinationAddress() + ":*";
-						for(String s : permit) {
-							allow = s.equals(p) || s.equals(p2);
-							if(allow)
-								break;
-						}
+				boolean allow = false;
+				if(request.protocol() == Protocol.TCP) {
+					String p = request.destinationAddress() + ":" + request.destinationPort();
+					String p2 = request.destinationAddress() + ":*";
+					String resolved = request.resolvedDestinationAddress()
+							.map(a -> a.getAddress().getHostAddress() + ":" + a.getPort())
+							.orElse(null);
+					String resolvedAnyPort = request.resolvedDestinationAddress()
+							.map(a -> a.getAddress().getHostAddress() + ":*")
+							.orElse(null);
+					for(String s : permit) {
+						allow = s.equals(p) || s.equals(p2) ||
+								Objects.equals(s, resolved) || Objects.equals(s, resolvedAnyPort);
+						if(allow)
+							break;
 					}
-					else if(request.protocol() == Protocol.DOMAIN_SOCKETS) {
-						String p = request.destinationPath();
-						for(String s : permit) {
-							allow = s.equals(p);
-							if(allow)
-								break;
-						}
-					}
-					else
-						throw new UnsupportedOperationException(request.protocol().name());
 				}
+				else if(request.protocol() == Protocol.DOMAIN_SOCKETS) {
+					String p = request.destinationPath();
+					for(String s : permit) {
+						allow = s.equals(p);
+						if(allow)
+							break;
+					}
+				}
+				else
+					throw new UnsupportedOperationException(request.protocol().name());
 				return allow;
 			}
 			else {
@@ -596,42 +602,55 @@ public class ForwardingPolicy extends Permissions {
 	 * @return permitted
 	 */
 	public boolean validate(SshConnection con, ForwardingRole role, ForwardingType type, ForwardingRequest request) {
-		if(checkAny(con, 
-					ForwardingPermission.values(),
-					type,
-					request)) {
-			if(role == ForwardingRole.BIND) {
-				if(request.protocol() == Protocol.DOMAIN_SOCKETS) {					
-					return check(con, ForwardingPermission.UNIX_DOMAIN_SOCKET, type, request) &&
-							validator.validate(type, request, role);
+		if (request.protocol() == Protocol.TCP &&
+				(request.resolvedBindAddress().isEmpty() || request.resolvedDestinationAddress().isEmpty())) {
+			try {
+				request = request.resolve();
+			} catch (UnknownHostException e) {
+				if (Log.isDebugEnabled()) {
+					Log.debug("Failed to resolve forwarding address", e);
 				}
-				else {
-					boolean allow = checkAny(con, new ForwardingPermission[] { 
-							ForwardingPermission.TCP, 
-							ForwardingPermission.GATEWAY  
-						}, request);
-					if(allow) {			
-						try {
-							allow = ( check(con, ForwardingPermission.TCP, type, request) && InetAddress.getByName(request.bindAddress()).isLoopbackAddress() ) || check(con, ForwardingPermission.GATEWAY, type, request);
-						} catch (UnknownHostException e) {
-							if(Log.isErrorEnabled())
-								Log.error("Failed to determine local forwarding originators interface {}", e, request.bindAddress());
-							return false;
-						}
-					}
-				
-					return allow;
-				}
-			}
-			else if(role == ForwardingRole.CONNECT) {
-				return validator.validate(type, request, role);
-			}
-			else {
-				throw new UnsupportedOperationException(role.name());
+				return false;
 			}
 		}
-		else {
+		if (!checkAny(con, ForwardingPermission.values(), type, request)) {
 			return false;
+		}
+		if (role == ForwardingRole.BIND) {
+			if (request.protocol() == Protocol.DOMAIN_SOCKETS) {
+				return check(con, ForwardingPermission.UNIX_DOMAIN_SOCKET, type, request)
+						&& validator.validate(type, request, role);
+			}
+			boolean allow = checkAny(con, new ForwardingPermission[] {
+					ForwardingPermission.TCP,
+					ForwardingPermission.GATEWAY
+				}, request);
+			if (allow) {
+				InetAddress bindAddress = request.resolvedBindAddress()
+						.orElseThrow().getAddress();
+				allow = (check(con, ForwardingPermission.TCP, type, request)
+						&& bindAddress.isLoopbackAddress())
+						|| check(con, ForwardingPermission.GATEWAY, type, request);
+			}
+			return allow;
+		}
+		if (role == ForwardingRole.CONNECT) {
+			return validator.validate(type, request, role);
+		}
+		throw new UnsupportedOperationException(role.name());
+	}
+
+	/**
+	 * Resolve and validate a forwarding request, returning the pinned request
+	 * that must be used by the subsequent bind or connect.
+	 */
+	public Optional<ForwardingRequest> resolveAndValidate(SshConnection con, ForwardingRole role,
+			ForwardingType type, ForwardingRequest request) {
+		try {
+			ForwardingRequest resolved = request.protocol() == Protocol.TCP ? request.resolve() : request;
+			return validate(con, role, type, resolved) ? Optional.of(resolved) : Optional.empty();
+		} catch (UnknownHostException e) {
+			return Optional.empty();
 		}
 	}
 	

@@ -37,18 +37,27 @@ import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPublicKey;
 
+import org.bouncycastle.asn1.DERNull;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
 import org.bouncycastle.jce.spec.ECNamedCurveSpec;
 import org.bouncycastle.openssl.EncryptionException;
 import org.bouncycastle.openssl.PEMEncryptedKeyPair;
 import org.bouncycastle.openssl.PEMKeyPair;
 import org.bouncycastle.openssl.PEMParser;
+import org.bouncycastle.openssl.jcajce.JcaPKCS8Generator;
 import org.bouncycastle.openssl.jcajce.JcaPEMKeyConverter;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.bouncycastle.openssl.jcajce.JcePEMDecryptorProviderBuilder;
-import org.bouncycastle.openssl.jcajce.JcePEMEncryptorBuilder;
+import org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8EncryptorBuilder;
 import org.bouncycastle.operator.InputDecryptorProvider;
+import org.bouncycastle.operator.OperatorCreationException;
+import org.bouncycastle.operator.OutputEncryptor;
+import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
 import org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo;
+import org.bouncycastle.pkcs.PKCSException;
 import org.bouncycastle.pkcs.jcajce.JcePKCSPBEInputDecryptorProviderBuilder;
 
 import com.sshtools.common.publickey.InvalidPassphraseException;
@@ -62,6 +71,9 @@ import com.sshtools.common.ssh.components.jce.Ssh2EcdsaSha2NistPrivateKey;
 import com.sshtools.common.ssh.components.jce.Ssh2EcdsaSha2NistPublicKey;
 import com.sshtools.common.ssh.components.jce.Ssh2RsaPrivateCrtKey;
 import com.sshtools.common.ssh.components.jce.Ssh2RsaPublicKey;
+import com.sshtools.common.ssh.components.jce.SshEd25519PrivateKey;
+import com.sshtools.common.ssh.components.jce.SshEd25519PrivateKeyJCE;
+import com.sshtools.common.ssh.components.jce.SshEd25519PublicKeyJCE;
 
 public class OpenSSHPrivateKeyFileBC
    implements SshPrivateKeyFile {
@@ -99,6 +111,9 @@ public class OpenSSHPrivateKeyFileBC
       Reader r = new StringReader(new String(formattedkey, "US-ASCII"));
       com.sshtools.common.publickey.PEMReader pem = new com.sshtools.common.publickey.PEMReader(r);
 
+      if ("OPENSSH PRIVATE KEY".equals(pem.getType())) {
+        return new OpenSSHPrivateKeyFile(formattedkey).isPassphraseProtected();
+      }
       return pem.getHeader().containsKey("DEK-Info") || pem.getType().startsWith("ENCRYPTED");
     }
     catch(IOException e) {
@@ -116,6 +131,13 @@ public class OpenSSHPrivateKeyFileBC
 
   public SshKeyPair toKeyPair(final String passphrase)
      throws IOException, InvalidPassphraseException {
+
+    com.sshtools.common.publickey.PEMReader keyHeader =
+	    new com.sshtools.common.publickey.PEMReader(
+		    new StringReader(new String(formattedkey, "US-ASCII")));
+    if ("OPENSSH PRIVATE KEY".equals(keyHeader.getType())) {
+	    return new OpenSSHPrivateKeyFile(formattedkey).toKeyPair(passphrase);
+    }
 
     Reader r = new StringReader(new String(formattedkey, "US-ASCII"));
     PEMParser pem = new PEMParser(r);
@@ -193,10 +215,20 @@ public class OpenSSHPrivateKeyFileBC
 				throw new IOException("Failed to generate RSA public key from private key: " + e.getMessage());
 			}
 	    	return pair;
+	    } else if(obj instanceof PrivateKey
+				&& "Ed25519".equalsIgnoreCase(((PrivateKey)obj).getAlgorithm())) {
+			SshEd25519PrivateKeyJCE privateKey =
+					new SshEd25519PrivateKeyJCE((PrivateKey)obj);
+			Ed25519PrivateKeyParameters privateParameters =
+					new Ed25519PrivateKeyParameters(privateKey.getSeed());
+			pair.setPrivateKey(privateKey);
+			pair.setPublicKey(new SshEd25519PublicKeyJCE(
+					privateParameters.generatePublicKey().getEncoded()));
+			return pair;
 	    }
 	    throw new IOException("Unsupported type");
 
-    } catch(EncryptionException e) {
+    } catch(EncryptionException | PKCSException e) {
     	throw new InvalidPassphraseException();
     } catch(InvalidPassphraseException | IOException e) {
     	throw e;
@@ -228,14 +260,27 @@ public class OpenSSHPrivateKeyFileBC
 		  } else if(pair.getPrivateKey() instanceof Ssh2EcdsaSha2NistPrivateKey) {
 			  privateKey = ((Ssh2EcdsaSha2NistPrivateKey)pair.getPrivateKey()).getJCEPrivateKey();
 			  publicKey = ((Ssh2EcdsaSha2NistPublicKey)pair.getPublicKey()).getJCEPublicKey();	
+		  } else if(pair.getPrivateKey() instanceof SshEd25519PrivateKey) {
+			  privateKey = ((SshEd25519PrivateKeyJCE)pair.getPrivateKey())
+					  .getJCEPrivateKey();
+			  publicKey = ((SshEd25519PublicKeyJCE)pair.getPublicKey())
+					  .getJCEPublicKey();
 		  } else {
 			  throw new IOException(pair.getPrivateKey().getClass().getName() + " is not supported in OpenSSH private key files");
 		  }
 		  
 		  KeyPair kp = new KeyPair(publicKey, privateKey);
 		  
-		  if(passphrase!=null && !"".equals(passphrase)) {
-			  pem.writeObject(kp, new JcePEMEncryptorBuilder("AES-128-CBC").setProvider(JCEProvider.getBCProvider().getName()).build(passphrase.toCharArray()));
+		  if(passphrase != null && !passphrase.isEmpty()) {
+			  OutputEncryptor encryptor = new JceOpenSSLPKCS8EncryptorBuilder(
+					  NISTObjectIdentifiers.id_aes256_CBC)
+				  .setProvider(JCEProvider.getBCProvider().getName())
+				  .setPassword(passphrase.toCharArray())
+				  .setIterationCount(200000)
+				  .setPRF(new AlgorithmIdentifier(
+						  PKCSObjectIdentifiers.id_hmacWithSHA256, DERNull.INSTANCE))
+				  .build();
+			  pem.writeObject(new JcaPKCS8Generator(privateKey, encryptor));
 		  } else {
 			  pem.writeObject(kp);
 		  }
@@ -243,6 +288,8 @@ public class OpenSSHPrivateKeyFileBC
 		  pem.flush();
 		  
 		  return bout.toByteArray();
+	} catch (OperatorCreationException e) {
+		throw new IOException("Unable to create private key encryptor", e);
 	} finally {
 		pem.close();
 		bout.close();

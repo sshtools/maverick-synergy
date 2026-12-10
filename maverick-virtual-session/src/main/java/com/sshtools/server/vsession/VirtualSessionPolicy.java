@@ -60,6 +60,8 @@ public class VirtualSessionPolicy implements Policy {
 		private Optional<Path> shellDirectory = Optional.empty();
 		private Optional<Supplier<String>> bannerText = Optional.empty();
 		private boolean disableBanner;
+		private int maxBackgroundJobs = 16;
+		private long maxBlockingMilliseconds = 3_600_000;
 
 		private VirtualSessionPolicyBuilder() { }
 		
@@ -91,6 +93,16 @@ public class VirtualSessionPolicy implements Policy {
 		 */
 		public VirtualSessionPolicyBuilder withDisabledBanner() {
 			return withDisableBanner(true);
+		}
+
+		public VirtualSessionPolicyBuilder withMaxBackgroundJobs(int maxBackgroundJobs) {
+			this.maxBackgroundJobs = Math.max(1, maxBackgroundJobs);
+			return this;
+		}
+
+		public VirtualSessionPolicyBuilder withMaxBlockingMilliseconds(long maxBlockingMilliseconds) {
+			this.maxBlockingMilliseconds = Math.max(1, maxBlockingMilliseconds);
+			return this;
 		}
 
 		/**
@@ -255,6 +267,8 @@ public class VirtualSessionPolicy implements Policy {
 			this.shellEnvironment.clear();
 			this.shellEnvironment.putAll(policy.shellEnvironment);
 			this.shellDirectory = policy.shellDirectory;
+			this.maxBackgroundJobs = policy.maxBackgroundJobs;
+			this.maxBlockingMilliseconds = policy.maxBlockingMilliseconds;
 			return this;
 		}
 		
@@ -276,6 +290,8 @@ public class VirtualSessionPolicy implements Policy {
 	private Map<String, String> shellEnvironment;
 	private Optional<Path> shellDirectory;
 	private boolean disableBanner;
+	private int maxBackgroundJobs;
+	private long maxBlockingMilliseconds;
 
 	/**
 	 * Construct a new policy
@@ -287,6 +303,8 @@ public class VirtualSessionPolicy implements Policy {
 		shellArguments = new ArrayList<>();
 		shellEnvironment = new HashMap<>();
 		shellDirectory = Optional.empty();
+		maxBackgroundJobs = 16;
+		maxBlockingMilliseconds = 3_600_000;
 	}
 
 	/**
@@ -306,6 +324,16 @@ public class VirtualSessionPolicy implements Policy {
 		shellDirectory = bldr.shellDirectory;
 		disableBanner = bldr.disableBanner;
 		bannerText = bldr.bannerText;
+		maxBackgroundJobs = bldr.maxBackgroundJobs;
+		maxBlockingMilliseconds = bldr.maxBlockingMilliseconds;
+	}
+
+	public int getMaxBackgroundJobs() {
+		return maxBackgroundJobs;
+	}
+
+	public long getMaxBlockingMilliseconds() {
+		return maxBlockingMilliseconds;
 	}
 
 	/**

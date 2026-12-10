@@ -216,6 +216,10 @@ public class Permissions implements Policy {
 		else
 			return (permissions & permission.nativeMask()) != 0;
 	}
+
+	protected final boolean hasPermissionCheck() {
+		return permissionCheck.isPresent();
+	}
 	
 	@Override
 	public Class<? extends Permissions> type() {

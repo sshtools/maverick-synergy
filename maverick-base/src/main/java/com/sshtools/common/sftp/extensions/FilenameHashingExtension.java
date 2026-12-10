@@ -44,4 +44,9 @@ public class FilenameHashingExtension extends FileHashingExtension {
 		AbstractFileSystem fs = sftp.getFileSystem();
 		return fs.openFile(filename, new UnsignedInteger32(AbstractFileSystem.OPEN_READ), Optional.empty(), null);
 	}
+
+	@Override
+	protected boolean ownsFileHandle() {
+		return true;
+	}
 }

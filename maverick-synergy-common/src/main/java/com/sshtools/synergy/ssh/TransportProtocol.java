@@ -35,6 +35,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -53,6 +54,7 @@ import com.sshtools.common.ssh.ExecutorOperationQueues;
 import com.sshtools.common.ssh.ExecutorOperationSupport;
 import com.sshtools.common.ssh.SshException;
 import com.sshtools.common.ssh.components.ComponentManager;
+import com.sshtools.common.ssh.components.ComponentFactory;
 import com.sshtools.common.ssh.components.Digest;
 import com.sshtools.common.ssh.components.SshCipher;
 import com.sshtools.common.ssh.components.SshHmac;
@@ -992,7 +994,6 @@ public abstract class TransportProtocol<T extends SshContext>
 														.getMaximumPacketLength()));
 				throw new IOException("Disconnected");
 			}
-
 			padlen = (incomingSwap[4] & 0xFF);
 			remaining = (msglen - (incomingCipherLength - 4));
 			expectedBytes = remaining + incomingMacLength;
@@ -1892,6 +1893,9 @@ public abstract class TransportProtocol<T extends SshContext>
 						localMacsSC);
 			}
 
+			validateNegotiatedCbcIntegrityFirst(cipherCS, macCS, true);
+			validateNegotiatedCbcIntegrityFirst(cipherSC, macSC, false);
+
 			compressionCS = selectNegotiatedComponent(
 					checkValidString("client->server compression list",
 							remoteCSCompressions),
@@ -2271,7 +2275,33 @@ public abstract class TransportProtocol<T extends SshContext>
 		}
 		return ((SshCipher) getContext().supportedCiphersSC().getInstance(cipherName)).isMAC();
 	}
-	
+
+	private void validateNegotiatedCbcIntegrityFirst(String cipherName, String macName,
+			boolean isCS) throws SshException, IOException {
+		ComponentFactory<SshCipher> ciphers = isCS
+				? getContext().supportedCiphersCS()
+				: getContext().supportedCiphersSC();
+		ComponentFactory<SshHmac> macs = isCS
+				? getContext().supportedMacsCS()
+				: getContext().supportedMacsSC();
+		SshCipher cipher = (SshCipher) ciphers.getInstance(cipherName);
+		SshHmac mac = "<implicit>".equals(macName) ? null : (SshHmac) macs.getInstance(macName);
+		validateCbcIntegrityFirst(cipher, mac);
+	}
+
+	static void validateCbcIntegrityFirst(SshCipher cipher, SshHmac mac) throws IOException {
+		if (isCbcCipher(cipher)
+				&& (mac == null || !mac.isETM())) {
+			throw new IOException("CBC ciphers require an encrypt-then-MAC algorithm");
+		}
+	}
+
+	private static boolean isCbcCipher(SshCipher cipher) {
+		return cipher != null && cipher.getAlgorithm() != null
+				&& cipher.getAlgorithm().toLowerCase(Locale.ROOT)
+						.endsWith("-cbc");
+	}
+
 	protected void onKeyExchangeComplete() {
 		
 	}

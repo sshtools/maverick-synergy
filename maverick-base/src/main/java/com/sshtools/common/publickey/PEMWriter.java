@@ -25,8 +25,13 @@ package com.sshtools.common.publickey;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Writer;
+import java.security.GeneralSecurityException;
+import java.security.spec.KeySpec;
 import java.util.Enumeration;
 import java.util.Hashtable;
+
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 
 import com.sshtools.common.ssh.SshException;
 import com.sshtools.common.ssh.SshIOException;
@@ -37,6 +42,7 @@ import com.sshtools.common.util.Base64;
 
 class PEMWriter
    extends PEM {
+   private static final int PBKDF2_ITERATIONS = 200000;
   private String type;
   private Hashtable<String,String> header = new Hashtable<String,String>();
 
@@ -109,18 +115,30 @@ class PEMWriter
 
 		byte[] iv = new byte[16];
 		ComponentManager.getInstance().getRND().nextBytes(iv);
+		byte[] salt = new byte[16];
+		ComponentManager.getInstance().getRND().nextBytes(salt);
 
-		StringBuffer ivString = new StringBuffer(16);
+		StringBuffer ivString = new StringBuffer(32);
 
 		for(int i = 0; i < iv.length; i++) {
 		  ivString.append(HEX_CHARS[((iv[i] >>> 4)& 0x0f) ]);
 		  ivString.append(HEX_CHARS[iv[i] & 0x0f]);
 		}
+		StringBuffer saltString = new StringBuffer(32);
+		for(int i = 0; i < salt.length; i++) {
+		  saltString.append(HEX_CHARS[((salt[i] >>> 4) & 0x0f)]);
+		  saltString.append(HEX_CHARS[salt[i] & 0x0f]);
+		}
 
-		header.put("DEK-Info", System.getProperty("maverick.privatekey.encryption", "AES-128-CBC") + "," + ivString);
+		header.put("DEK-Info", "AES-128-CBC," + ivString);
 		header.put("Proc-Type", "4,ENCRYPTED");
+		header.put("KDF-Info", "PBKDF2-HMAC-SHA256");
+		header.put("KDF-Salt", saltString.toString());
+		header.put("KDF-Iterations", Integer.toString(PBKDF2_ITERATIONS));
 
-		byte[] keydata = getKeyFromPassphrase(passphrase, iv, 16);
+		KeySpec spec = new PBEKeySpec(passphrase.toCharArray(), salt, PBKDF2_ITERATIONS, 128);
+		byte[] keydata = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec)
+				.getEncoded();
 
 		SshCipher cipher = new AES128Cbc();
 		cipher.init(SshCipher.ENCRYPT_MODE, iv, keydata);
@@ -141,6 +159,8 @@ class PEMWriter
 
 	} catch (SshException e) {
 		throw new SshIOException(e);
+	} catch (GeneralSecurityException e) {
+		throw new IOException("Unable to derive private key encryption key", e);
 	}
   }
 

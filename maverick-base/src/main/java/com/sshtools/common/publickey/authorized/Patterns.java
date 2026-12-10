@@ -48,7 +48,7 @@ public class Patterns {
 			if(pattern.startsWith("!") && !negativeMatch) {
 				if(pattern.contains("/")) {
 					
-					CIDRNetwork cidr = new CIDRNetwork(pattern);
+					CIDRNetwork cidr = new CIDRNetwork(pattern.substring(1));
 					negativeMatch = cidr.isValidAddressForNetwork(value);
 					continue;
 				}

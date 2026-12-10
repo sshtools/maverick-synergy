@@ -75,7 +75,7 @@ public class VirtualMountFile extends VirtualFileObject {
 		if(Objects.nonNull(file)) {
 			return file;
 		}
-		return file = parentMount.getActualFileFactory().getFile(parentMount.getResolvePath(path));
+		return file = parentMount.getActualFileFactory().getFile(parentMount.getRelativePath(path));
 	}
 	
 	public boolean exists() throws IOException, PermissionDeniedException {
@@ -183,7 +183,7 @@ public class VirtualMountFile extends VirtualFileObject {
 
 	public void moveTo(AbstractFile target) throws IOException,
 			PermissionDeniedException {
-		resolveFile().moveTo(target);
+		throw new PermissionDeniedException("You cannot move a mounted folder object");
 	}
 
 	public boolean delete(boolean recursive) throws IOException,

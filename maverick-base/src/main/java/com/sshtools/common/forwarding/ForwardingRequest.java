@@ -22,7 +22,9 @@ package com.sshtools.common.forwarding;
  * #L%
  */
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.util.Optional;
 
@@ -57,6 +59,8 @@ public final class ForwardingRequest {
 		private Optional<String> destinationPath = Optional.empty();
 		private Optional<String> destinationAddress = Optional.empty();
 		private Optional<Integer> destinationPort = Optional.empty();
+		private Optional<InetSocketAddress> resolvedBindAddress = Optional.empty();
+		private Optional<InetSocketAddress> resolvedDestinationAddress = Optional.empty();
 		
 		private ForwardingRequestBuilder() {
 		}
@@ -211,6 +215,16 @@ public final class ForwardingRequest {
 			return withDestinationAddress(addr.getHostString()).withDestinationPort(addr.getPort());
 		}
 
+		ForwardingRequestBuilder withResolvedBindAddress(InetSocketAddress address) {
+			resolvedBindAddress = Optional.of(address);
+			return this;
+		}
+
+		ForwardingRequestBuilder withResolvedDestinationAddress(InetSocketAddress address) {
+			resolvedDestinationAddress = Optional.of(address);
+			return this;
+		}
+
 		/**
 		 * Set both the bind path and destination path to the same UNIX domain socket path.
 		 *
@@ -330,6 +344,8 @@ public final class ForwardingRequest {
 	private final Optional<String> destinationPath;
 	private final Optional<String> bindAddress;
 	private final Optional<String> destinationAddress;
+	private final Optional<InetSocketAddress> resolvedBindAddress;
+	private final Optional<InetSocketAddress> resolvedDestinationAddress;
 	
 	private ForwardingRequest(ForwardingRequestBuilder bldr) {
 		protocol = bldr.protocol.orElseGet(() -> {
@@ -351,6 +367,8 @@ public final class ForwardingRequest {
 			destinationAddress = bldr.destinationAddress.or(() -> Optional.of("127.0.0.1"));
 			bindPath = Optional.empty();
 			destinationPath = Optional.empty();
+			resolvedBindAddress = bldr.resolvedBindAddress;
+			resolvedDestinationAddress = bldr.resolvedDestinationAddress;
 		}
 		else {
 			bindPath = bldr.bindPath;
@@ -359,6 +377,8 @@ public final class ForwardingRequest {
 			bindAddress = Optional.empty();
 			destinationPort = Optional.empty();
 			destinationAddress = Optional.empty();
+			resolvedBindAddress = Optional.empty();
+			resolvedDestinationAddress = Optional.empty();
 		}
 		
 	}
@@ -453,6 +473,41 @@ public final class ForwardingRequest {
 	 */
 	public Optional<String> destinationAddressOr() {
 		return destinationAddress;
+	}
+
+	/**
+	 * Resolve this request once and return an equivalent request that pins both
+	 * TCP socket addresses. Consumers must use these addresses for authorization
+	 * and the subsequent bind/connect operation.
+	 */
+	public ForwardingRequest resolve() throws UnknownHostException {
+		if (protocol != Protocol.TCP) {
+			return this;
+		}
+		if (resolvedBindAddress.isPresent() && resolvedDestinationAddress.isPresent()) {
+			return this;
+		}
+		ForwardingRequestBuilder builder = ForwardingRequestBuilder.create()
+				.withProtocol(protocol)
+				.withBindAddress(bindAddress())
+				.withBindPort(bindPort())
+				.withDestinationAddress(destinationAddress())
+				.withDestinationPort(destinationPort());
+		builder.withResolvedBindAddress(resolveAddress(bindAddress(), bindPort()));
+		builder.withResolvedDestinationAddress(resolveAddress(destinationAddress(), destinationPort()));
+		return builder.build();
+	}
+
+	private static InetSocketAddress resolveAddress(String host, int port) throws UnknownHostException {
+		return new InetSocketAddress(InetAddress.getByName(host), port);
+	}
+
+	public Optional<InetSocketAddress> resolvedBindAddress() {
+		return resolvedBindAddress;
+	}
+
+	public Optional<InetSocketAddress> resolvedDestinationAddress() {
+		return resolvedDestinationAddress;
 	}
 	
 	/**

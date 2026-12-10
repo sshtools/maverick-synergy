@@ -23,6 +23,7 @@ package com.sshtools.common.publickey;
  */
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -120,7 +121,6 @@ public abstract class OpenSshCertificate implements SshPublicKey {
 			decodeCertificate(bar);
 			
 		} catch (Exception ex) {
-			ex.printStackTrace();
 			throw new SshException(
 					"Failed to obtain certificate key instance from JCE",
 					SshException.INTERNAL_ERROR, ex);
@@ -153,7 +153,6 @@ public abstract class OpenSshCertificate implements SshPublicKey {
 			
 			return blob.toByteArray();
 		} catch (Throwable t) {
-			t.printStackTrace();
 			throw new SshException("Failed to encode public key",
 					SshException.INTERNAL_ERROR);
 		} finally {
@@ -349,7 +348,6 @@ public abstract class OpenSshCertificate implements SshPublicKey {
 			
 		} catch (Throwable t) {
 			Log.error("Ssh certificate sign failed", t);
-			t.printStackTrace();
 			throw new SshException("Failed to encode public key",
 					SshException.INTERNAL_ERROR);
 		} finally {
@@ -389,7 +387,6 @@ public abstract class OpenSshCertificate implements SshPublicKey {
 			
 		} catch (IOException t) {
 			Log.error("Ssh certificate sign failed", t);
-			t.printStackTrace();
 			throw new SshException("Failed to process signature verification",
 					SshException.INTERNAL_ERROR);
 		} finally {
@@ -448,11 +445,27 @@ public abstract class OpenSshCertificate implements SshPublicKey {
 	}
 	
 	public Date getValidBefore() {
-		return new Date(validBefore.longValue() * 1000);
+		return asDate(validBefore);
 	}
 	
 	public Date getValidAfter() {
-		return new Date(validAfter.longValue() * 1000);
+		return asDate(validAfter);
+	}
+
+	private Date asDate(UnsignedInteger64 value) {
+		BigInteger milliseconds = value.bigIntValue().multiply(BigInteger.valueOf(1000));
+		if (milliseconds.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+			return new Date(Long.MAX_VALUE);
+		}
+		return new Date(milliseconds.longValue());
+	}
+
+	public UnsignedInteger64 getValidAfterValue() {
+		return validAfter;
+	}
+
+	public UnsignedInteger64 getValidBeforeValue() {
+		return validBefore;
 	}
 	
 	public UnsignedInteger64 getSerial() {

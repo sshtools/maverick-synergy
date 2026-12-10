@@ -22,7 +22,11 @@ package com.sshtools.common.sftp.extensions;
  * #L%
  */
 
+import java.io.IOException;
+import java.util.Date;
+
 import com.sshtools.common.logger.Log;
+import com.sshtools.common.sftp.SftpStatusEventException;
 import com.sshtools.common.sftp.SftpSubsystem;
 import com.sshtools.common.util.ByteArrayReader;
 
@@ -37,23 +41,29 @@ public class MD5HandleExtension extends AbstractMD5Extension {
 	@Override
 	public void processMessage(ByteArrayReader msg, int requestId, SftpSubsystem sftp) {
 
-        try {
-        	byte[] handle = msg.readBinaryString();
-	        long startOffset = msg.readUINT64().longValue();
-	        long length = msg.readUINT64().longValue();
-	        byte[] quickCheckHash = msg.readBinaryString();
-	        byte[] hashValue;
-	        
-	        
-            hashValue = doMD5Hash(handle, startOffset, length, quickCheckHash, sftp);
-            
-            sendReply(requestId, hashValue, sftp);
-	        
-        } catch (Exception e) {
-        	Log.error("Failed to process EXT_MD5_HASH_HANDLE", e);
-            sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_FAILURE, e.getMessage());
-            return;
-        } 
+		try {
+			byte[] handle = msg.readBinaryString();
+			long startOffset = msg.readUINT64().longValue();
+			long length = msg.readUINT64().longValue();
+			byte[] quickCheckHash = msg.readBinaryString();
+			long size = sftp.getFileSystem().getFileForHandle(handle).length();
+			if (startOffset < 0 || length < 0 || startOffset > size) {
+				throw new IOException("Hash range is outside the supported range");
+			}
+			long expected = length == 0 ? size - startOffset : Math.min(length, size - startOffset);
+			String path = sftp.getFileSystem().getPathForHandle(handle);
+			Date started = new Date();
+			sftp.authorizeSftpRead(path, handle, expected);
+
+			byte[] hashValue = doMD5Hash(handle, startOffset, length, quickCheckHash, sftp);
+			sftp.accountSftpTransfer(path, handle, expected, false, started, null);
+			sendReply(requestId, hashValue, sftp);
+		} catch (SftpStatusEventException e) {
+			sftp.sendStatusMessage(requestId, e.getStatus(), e.getMessage());
+		} catch (Exception e) {
+			Log.error("Failed to process EXT_MD5_HASH_HANDLE", e);
+			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_FAILURE, e.getMessage());
+		}
 	}
 
 }

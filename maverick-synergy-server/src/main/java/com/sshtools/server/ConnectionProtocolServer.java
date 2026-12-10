@@ -51,7 +51,9 @@ import com.sshtools.synergy.ssh.Connection;
 import com.sshtools.synergy.ssh.ConnectionProtocol;
 import com.sshtools.synergy.ssh.ConnectionStateListener;
 import com.sshtools.synergy.ssh.ConnectionTaskWrapper;
+import com.sshtools.synergy.ssh.ForwardingManager;
 import com.sshtools.synergy.ssh.GlobalRequestHandler;
+import com.sshtools.synergy.ssh.TransportProtocol;
 
 public class ConnectionProtocolServer extends ConnectionProtocol<SshServerContext> {
 
@@ -124,8 +126,17 @@ public class ConnectionProtocolServer extends ConnectionProtocol<SshServerContex
 			throw new UnsupportedOperationException(protocol.name());
 		}
 
-		if (getContext().getForwardingPolicy().validate(
-				transport.getConnection(), ForwardingRole.BIND, ForwardingType.REMOTE, request)) {
+		int maximumListeners = getContext().getMaximumRemoteForwardListenersPerConnection();
+		if (maximumListeners >= 0 &&
+				ForwardingManager.attached(ForwardingRequest.ForwardingType.REMOTE, this).size()
+						>= maximumListeners) {
+			return false;
+		}
+
+		var authorized = getContext().getForwardingPolicy().resolveAndValidate(
+				transport.getConnection(), ForwardingRole.BIND, ForwardingType.REMOTE, request);
+		if (authorized.isPresent()) {
+			request = authorized.get();
 
 			success = true;
 			if(Log.isDebugEnabled())
@@ -176,7 +187,7 @@ public class ConnectionProtocolServer extends ConnectionProtocol<SshServerContex
 			throw new UnsupportedOperationException(protocol.name());
 		}
 		
-		var hndl = getContext().getForwardingManager().getLocalBinds(con.getConnectionProtocol()).
+		var hndl = getContext().getForwardingManager().getRemoteBinds(con.getConnectionProtocol()).
 			stream().
 			filter(filter).
 			findFirst();
@@ -205,7 +216,12 @@ public class ConnectionProtocolServer extends ConnectionProtocol<SshServerContex
 
 	@Override
 	protected void onStop() {
-		getContext().getForwardingManager().closeAllLocal(con);
+		try {
+			getContext().getForwardingManager().closeAllRemote(this);
+		} catch (IOException e) {
+			transport.disconnect(TransportProtocol.PROTOCOL_ERROR,
+					"Failed to close remote forwarding listeners");
+		}
 	}
 
 	private void advertiseFutureHostKeys() {

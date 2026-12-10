@@ -130,6 +130,9 @@ public abstract class AbstractCBCCipher extends AbstractJCECipher {
 	@Override
 	public void transform(byte[] buf, int start, byte[] output, int off, int len) throws IOException {
 		if (len > 0) {
+			if (len < getBlockSize() || len % getBlockSize() != 0) {
+				throw new IOException("CBC transform length must contain complete cipher blocks");
+			}
 			
 			if (buf.length - start < len) {
 				throw new IllegalStateException("Input buffer of " + buf.length 

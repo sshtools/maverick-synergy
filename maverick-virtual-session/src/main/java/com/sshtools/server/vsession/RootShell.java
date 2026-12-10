@@ -97,15 +97,16 @@ public class RootShell extends Msh {
 			
 			// Just in case its not set in the configuration we set it
 			welcomeText = welcomeText.replace("${productName}", "Virtual SSHD");
-			welcomeText = welcomeText.replace("${username}", console.getConnection().getUsername());
+			welcomeText = welcomeText.replace("${username}",
+					TerminalSafety.display(console.getConnection().getUsername(), 64));
 			welcomeText = welcomeText.replace("${os.name}", System.getProperty("os.name"));
 			welcomeText = welcomeText.replace("${os.version}", System.getProperty("os.version"));
 			
 			if(welcomeText.contains("${remote")) {
 				welcomeText = welcomeText.replace("${remoteAddress}",
-						console.getConnection().getRemoteIPAddress());
+						TerminalSafety.display(console.getConnection().getRemoteIPAddress(), 64));
 				welcomeText = welcomeText.replace("${remoteHost}",
-						console.getConnection().getRemoteIPAddress());
+						TerminalSafety.display(console.getConnection().getRemoteIPAddress(), 64));
 				welcomeText = welcomeText.replace("${remotePort}", String
 						.valueOf(console.getConnection().getRemotePort()));
 			}
@@ -212,7 +213,7 @@ public class RootShell extends Msh {
 		console.getSessionChannel().addEventListener(new ChannelEventListener() {
 				@Override
 				public void onChannelClose(Channel channel) {
-
+					RootShell.this.cancelBackgroundJobs();
 					EventServiceImplementation
 							.getInstance()
 							.fireEvent(

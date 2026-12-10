@@ -57,6 +57,7 @@ import com.sshtools.common.events.EventCodes;
 import com.sshtools.common.files.AbstractFile;
 import com.sshtools.common.files.AbstractFileFactory;
 import com.sshtools.common.files.AbstractFileRandomAccess;
+import com.sshtools.common.files.FileCopyGuard;
 import com.sshtools.common.files.FileVolume;
 import com.sshtools.common.permissions.PermissionDeniedException;
 import com.sshtools.common.sftp.AbstractFileSystem;
@@ -355,6 +356,11 @@ public final class NioFile implements AbstractFile {
 			checkSandbox(((NioFile) src).path);
 			((NioFile) src).checkSandbox();
 		}
+		if (src.isDirectory()) {
+			AbstractFile.super.copyFrom(src);
+			return;
+		}
+		boolean copyRoot = FileCopyGuard.enter(src, this);
 		try {
 			if (src instanceof NioFile) {
 				Files.copy(((NioFile) src).path, path);
@@ -363,6 +369,8 @@ public final class NioFile implements AbstractFile {
 			}
 		} catch (IOException ioe) {
 			throw translateException(ioe);
+		} finally {
+			FileCopyGuard.exit(copyRoot);
 		}
 
 	}

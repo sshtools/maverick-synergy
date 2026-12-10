@@ -15,6 +15,11 @@
 	<dependencies>
 		<dependency>
 			<groupId>com.sshtools</groupId>
+			<artifactId>maverick-utils</artifactId>
+			<version>${project.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>com.sshtools</groupId>
 			<artifactId>maverick-logging</artifactId>
 			<version>${project.version}</version>
 		</dependency>

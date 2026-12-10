@@ -23,11 +23,15 @@ package com.sshtools.common.sftp.extensions;
  */
 
 import java.io.IOException;
+import java.util.Date;
 
+import com.sshtools.common.files.UploadQuota;
 import com.sshtools.common.permissions.PermissionDeniedException;
+import com.sshtools.common.policy.FileSystemPolicy;
 import com.sshtools.common.sftp.AbstractFileSystem;
 import com.sshtools.common.sftp.InvalidHandleException;
 import com.sshtools.common.sftp.SftpLimits;
+import com.sshtools.common.sftp.SftpStatusEventException;
 import com.sshtools.common.sftp.SftpSubsystem;
 import com.sshtools.common.util.ByteArrayReader;
 import com.sshtools.common.util.UnsignedInteger64;
@@ -57,8 +61,37 @@ public class CopyDataSftpExtension extends AbstractSftpExtension {
 			}
 		    
 			AbstractFileSystem fs = sftp.getFileSystem();
-			
-			fs.copyData(handle, offset, length, toHandle, toOffset);
+			long planned = fs.copyDataLength(handle, offset, length, toHandle, toOffset);
+			String sourcePath = fs.getPathForHandle(handle);
+			String destinationPath = fs.getPathForHandle(toHandle);
+			Date started = new Date();
+			sftp.authorizeSftpRead(sourcePath, handle, planned);
+			sftp.authorizeSftpWrite(destinationPath, toHandle, planned);
+			FileSystemPolicy policy = sftp.getContext().getPolicy(FileSystemPolicy.class);
+			boolean quotaReserved = false;
+			boolean copied = false;
+			long actual = 0;
+			try {
+				if (policy.hasUploadQuota()) {
+					if (!UploadQuota.reserve(sftp.getConnection(), policy.getConnectionUploadQuota(), planned)) {
+						throw new IOException("User upload quota exceeded");
+					}
+					quotaReserved = true;
+				}
+				actual = fs.copyData(handle, offset, new UnsignedInteger64(planned), toHandle, toOffset);
+				copied = true;
+				if (quotaReserved && planned > actual) {
+					UploadQuota.rollback(sftp.getConnection(), planned - actual);
+					quotaReserved = false;
+				}
+				sftp.accountSftpTransfer(sourcePath, handle, actual, false, started, null);
+				sftp.accountSftpTransfer(destinationPath, toHandle, actual, true, started, null);
+			} catch (IOException | PermissionDeniedException | InvalidHandleException | RuntimeException ex) {
+				if (quotaReserved && !copied) {
+					UploadQuota.rollback(sftp.getConnection(), planned);
+				}
+				throw ex;
+			}
 			
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_OK, "The copy-data operation completed.");
 			
@@ -68,6 +101,10 @@ public class CopyDataSftpExtension extends AbstractSftpExtension {
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_PERMISSION_DENIED, e.getMessage());
 		} catch (InvalidHandleException e) {
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_NO_SUCH_FILE, e.getMessage());
+		} catch (SftpStatusEventException e) {
+			sftp.sendStatusMessage(requestId, e.getStatus(), e.getMessage());
+		} catch (RuntimeException e) {
+			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_FAILURE, e.getMessage());
 		}
 	}
 

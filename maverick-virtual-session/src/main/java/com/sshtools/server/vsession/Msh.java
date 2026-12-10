@@ -34,6 +34,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -59,8 +60,7 @@ public class Msh extends ShellCommand {
 	private String prompt;
 	protected CommandProvider<? extends Command> commandFactory;
 
-	protected Map<Long, Job> runningJobs = new HashMap<>();
-	private long nextJobId = 1;
+	protected Map<Long, Job> runningJobs = new ConcurrentHashMap<>();
 	public static final String LOGIN_CONTEXT = "loginContext";
 
 	private List<MshListener> listeners = new ArrayList<>();
@@ -294,21 +294,22 @@ public class Msh extends ShellCommand {
 	protected int spawn(final VirtualConsole console,
 			final String[] args, boolean background) throws IOException {
 
+		String command = args.length == 0 ? "<empty>" : args[0];
 		try {
 			return doSpawn(console, args, background);
 		} catch (PermissionDeniedException pde) {
 			lastError = pde;
 			if(Log.isInfoEnabled())
 				Log.info("Failed to create ShellCommand instance for "
-						+ args[0], pde);
+						+ command, pde);
 			console.println();
-			console.println("You are not allowed to run '" + args[0]
+			console.println("You are not allowed to run '" 			+ command
 					+ "'.");
 			console.println(pde.getMessage());
 			console.println();
 			return 98;
 		} catch (UsageException ex) {
-			console.println(args[0] + ": usage: " + ex.getMessage());
+			console.println(command + ": usage: " + ex.getMessage());
 			return 1;
 		} catch (ParseException ie) {
 			lastError = ie;
@@ -320,7 +321,7 @@ public class Msh extends ShellCommand {
 			exit = true;
 			return 0;
 		} catch(UnsupportedCommandException e) { 
-			console.println(String.format("Unsupported command: %s", args[0]));
+			console.println(String.format("Unsupported command: %s", command));
 			Log.error(e.getMessage());
 			return -1;
 		} catch (Throwable t) {
@@ -329,7 +330,7 @@ public class Msh extends ShellCommand {
 			} else {
 				lastError = t;
 			}
-			Log.error("Failed to run command line " + args[0], t);
+			Log.error("Failed to run command line " + command, t);
 			console.println();
 			console.println(lastError.getMessage() == null 
 					? lastError.getClass().getName() : lastError.getMessage());
@@ -345,6 +346,19 @@ public class Msh extends ShellCommand {
 			InstantiationException, ParseException, IOException,
 			PermissionDeniedException, UsageException, IllegalArgumentException, InvocationTargetException, NoSuchMethodException, SecurityException {
 
+		if (args.length == 0) {
+			throw new UsageException("A command name is required");
+		}
+		if (!console.getConnection().getContext().getPolicy(ShellPolicy.class)
+				.checkCommandPermission(console.getConnection(), args[0])) {
+			throw new PermissionDeniedException("Permission denied. Cannot execute " + args[0]);
+		}
+		if (commandFactory instanceof ShellCommandFactory
+				&& !((ShellCommandFactory) commandFactory)
+						.isCommandPermitted(args[0], console.getConnection())) {
+			throw new PermissionDeniedException("Permission denied. Cannot execute " + args[0]);
+		}
+
 		final Command cmd;
 
 		if (args[0].equals("sh") || args[0].equals("msh")) {
@@ -355,8 +369,7 @@ public class Msh extends ShellCommand {
 		}
 
 		if (console.getConnection().getContext().getPolicy(ShellPolicy.class)
-				.checkPermission(console.getConnection(),
-						ShellPolicy.EXEC, cmd.getCommandName())) {
+				.checkCommandPermission(console.getConnection(), cmd.getCommandName())) {
 			if(Log.isDebugEnabled()) {
 				Log.debug("Executing command {}", Utils.join(args, " "));
 			}
@@ -376,23 +389,29 @@ public class Msh extends ShellCommand {
 			IOException, PermissionDeniedException, UsageException {
 
 		if (!console.getContext().getPolicy(ShellPolicy.class)
-				.checkPermission(console.getConnection(),
-						ShellPolicy.EXEC, cmd.getCommandName())) {
+				.checkCommandPermission(console.getConnection(), cmd.getCommandName())) {
 			throw new PermissionDeniedException(
 					"Permission denied. Cannot execute " + cmd.getCommandName());
 		}
 	
 		if (background) {
-
-			if (runningJobs.size() == 0)
-				nextJobId = 1;
-
-			Job job = new Job(nextJobId++, cmd, args, console);
-			runningJobs.put(job.getJobId(), job);
-
-			console.println("[" + job.getJobId() + "] ");
-
-			job.start();
+			int limit = console.getContext().getPolicy(VirtualSessionPolicy.class).getMaxBackgroundJobs();
+			Job job;
+			synchronized (runningJobs) {
+				runningJobs.entrySet().removeIf(entry -> !entry.getValue().isRunning());
+				if (runningJobs.size() >= limit) {
+					throw new PermissionDeniedException("Background job limit reached for this session");
+				}
+				job = new Job(cmd, args, console);
+				runningJobs.put(job.getJobId(), job);
+			}
+			try {
+				job.start();
+				console.println("[" + job.getJobId() + "] ");
+			} catch (RuntimeException | Error t) {
+				runningJobs.remove(job.getJobId());
+				throw t;
+			}
 
 			return 0;
 		} else {
@@ -428,35 +447,40 @@ public class Msh extends ShellCommand {
 	class Job extends Thread {
 		long id;
 		Command cmd;
-		boolean running = true;
+		volatile boolean running = true;
 		String[] args;
 		VirtualConsole console;
 		Throwable lastError;
 
-		Job(long id, Command cmd, String[] args, VirtualConsole console) {
-			this.id = id;
+		Job(Command cmd, String[] args, VirtualConsole console) {
+			super("virtual-shell-" + console.getConnection().getUUID());
 			this.cmd = cmd;
 			this.args = args;
 			this.console = console;
+			this.id = getId();
+			setDaemon(true);
 		}
 
 		public void run() {
-
-			for(MshListener listener : listeners) {
-				listener.commandStarted(cmd, args, console);
-			}
+			VirtualConsole.setCurrentConsole(console);
 			try {
+				for(MshListener listener : listeners) {
+					listener.commandStarted(cmd, args, console);
+				}
 				cmd.run(args, console);
 			} catch (Throwable t) {
 				lastError = t;
 			} finally {
-				for(MshListener listener : listeners) {
-					listener.commandFinished(cmd, args, console);
+				try {
+					for(MshListener listener : listeners) {
+						listener.commandFinished(cmd, args, console);
+					}
+				} finally {
+					VirtualConsole.clearCurrentConsole();
+					running = false;
+					runningJobs.remove(id);
 				}
 			}
-
-			running = false;
-			runningJobs.remove(id);
 		}
 
 		boolean isRunning() {
@@ -477,9 +501,19 @@ public class Msh extends ShellCommand {
 	}
 
 	public void killProcess(long pid) {
-		
-		if(runningJobs.containsKey(pid)) {
-			runningJobs.get(pid).interrupt();
+		Job job = runningJobs.get(pid);
+		if (job != null) {
+			job.interrupt();
+		}
+	}
+
+	public int getRunningJobCount() {
+		return runningJobs.size();
+	}
+
+	public void cancelBackgroundJobs() {
+		for (Job job : runningJobs.values()) {
+			job.interrupt();
 		}
 	}
 }

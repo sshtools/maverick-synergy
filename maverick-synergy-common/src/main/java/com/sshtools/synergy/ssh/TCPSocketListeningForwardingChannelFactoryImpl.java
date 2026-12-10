@@ -43,7 +43,8 @@ public abstract class TCPSocketListeningForwardingChannelFactoryImpl<T extends S
 
 	@Override
 	protected InetSocketAddress createAddress(ForwardingRequest request) {
-    	return new InetSocketAddress(request.bindAddress(), request.bindPort());
+		return request.resolvedBindAddress()
+				.orElseGet(() -> new InetSocketAddress(request.bindAddress(), request.bindPort()));
     }
     
 	@Deprecated(forRemoval = true, since = "3.2.0")
@@ -104,7 +105,7 @@ public abstract class TCPSocketListeningForwardingChannelFactoryImpl<T extends S
 
 			@Override
 			public ForwardingRequest.ForwardingType type() {
-				return ForwardingRequest.ForwardingType.LOCAL;
+				return TCPSocketListeningForwardingChannelFactoryImpl.this.type();
 			}
 
 			@Override

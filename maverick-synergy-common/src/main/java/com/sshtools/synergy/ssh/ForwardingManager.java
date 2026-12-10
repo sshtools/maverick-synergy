@@ -24,6 +24,7 @@ package com.sshtools.synergy.ssh;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.UnknownHostException;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -517,24 +518,32 @@ public class ForwardingManager<T extends SshContext> {
 	 */
 	public synchronized ForwardingHandle bindLocal(ForwardingRequest request, Connection<T> con) throws SshException {
 
+		final ForwardingRequest resolvedRequest;
+		try {
+			resolvedRequest = request.resolve();
+		} catch (UnknownHostException e) {
+			throw new SshException("Failed to resolve forwarding address " + request.bindName(),
+					SshException.FORWARDING_ERROR, e);
+		}
+
 		synchronized(listening) {
 			for(var other : listening.keySet()) {
-				if(ForwardingHandle.conflicts(other, request))
-					throw new SshException(MessageFormat.format("{0} already in use", request.bindName()), SshException.FORWARDING_ERROR);
+				if(ForwardingHandle.conflicts(other, resolvedRequest))
+					throw new SshException(MessageFormat.format("{0} already in use", resolvedRequest.bindName()), SshException.FORWARDING_ERROR);
 			}
 		}
 		
 		Throwable cause = null;
 		
 		for(var forwardingFactory : forwardingFactories) {
-			if(!forwardingFactory.isHandled(request))
+			if(!forwardingFactory.isHandled(resolvedRequest))
 				continue;
 			
-			var forwardingChannelFactory = forwardingFactory.createChannelFactory(request);
+			var forwardingChannelFactory = forwardingFactory.createChannelFactory(resolvedRequest);
 	
 			try {
 				
-				var handle = attachToConnection(con, ForwardingHandle.onClose(forwardingChannelFactory.bindInterface(request, con.getConnectionProtocol(), forwardingChannelFactory.getChannelType()), hndl -> {
+				var handle = attachToConnection(con, ForwardingHandle.onClose(forwardingChannelFactory.bindInterface(resolvedRequest, con.getConnectionProtocol(), forwardingChannelFactory.getChannelType()), hndl -> {
 					try {
 						listening.remove(hndl);
 						detachFromConnection(con, hndl);
@@ -542,7 +551,7 @@ public class ForwardingManager<T extends SshContext> {
 					finally {
 						EventServiceImplementation.getInstance().fireEvent((new Event(this, forwardingChannelFactory.getStoppedEventCode(), true))
 								.addAttribute(EventCodes.ATTRIBUTE_CONNECTION, con)
-								.addAttribute(EventCodes.ATTRIBUTE_FORWARDING_TUNNEL_ENTRANCE, request.bindName())
+								.addAttribute(EventCodes.ATTRIBUTE_FORWARDING_TUNNEL_ENTRANCE, resolvedRequest.bindName())
 								.addAttribute(EventCodes.ATTRIBUTE_FORWARDING_TUNNEL_HANDLE,
 										hndl)
 						);
@@ -555,13 +564,13 @@ public class ForwardingManager<T extends SshContext> {
 						.fireEvent((new Event(this, forwardingChannelFactory.getStartedEventCode(), true))
 								.addAttribute(EventCodes.ATTRIBUTE_CONNECTION, con)
 								.addAttribute(EventCodes.ATTRIBUTE_FORWARDING_TUNNEL_ENTRANCE,
-										request.bindName())
+										resolvedRequest.bindName())
 								.addAttribute(EventCodes.ATTRIBUTE_FORWARDING_TUNNEL_HANDLE,
 										handle));
 	
 				if(Log.isDebugEnabled()) {
 					Log.debug("Listening for new connections on {}. Actually bound to {}", 
-							request.bindName(), handle.boundPath().orElseGet(() -> String.valueOf(handle.boundPort().orElse(0))));
+							resolvedRequest.bindName(), handle.boundPath().orElseGet(() -> String.valueOf(handle.boundPort().orElse(0))));
 				}
 	
 				return handle;
@@ -588,7 +597,7 @@ public class ForwardingManager<T extends SshContext> {
 			}
 		}
 
-		throw new SshException("Failed to start listening socket on " + request.bindName(),
+		throw new SshException("Failed to start listening socket on " + resolvedRequest.bindName(),
 				SshException.FORWARDING_ERROR, cause);
 
 	}

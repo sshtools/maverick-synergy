@@ -52,6 +52,7 @@ public class LocalForwardingChannel<T extends SshContext>
     protected String originatingHost;
     /**Tunnel startpoint port number*/
     protected int originatingPort;
+	private InetSocketAddress resolvedDestination;
 
 	public LocalForwardingChannel(String channelType, SshConnection con) {
 		super(channelType, con);
@@ -111,8 +112,7 @@ public class LocalForwardingChannel<T extends SshContext>
 
 	@Override
 	protected SocketAddress createSocketAddress() {
-		return new InetSocketAddress(hostToConnect,
-				portToConnect);
+		return resolvedDestination;
 	}
 
 	@Override
@@ -125,13 +125,15 @@ public class LocalForwardingChannel<T extends SshContext>
 
 	@Override
 	protected boolean checkPermissions() {
-		return getContext().getForwardingPolicy().validate(
+		var authorized = getContext().getForwardingPolicy().resolveAndValidate(
 				getConnectionProtocol().getTransport().getConnection(),
 				ForwardingRole.CONNECT,
 				ForwardingType.LOCAL, ForwardingRequest.ofTcpDestination(
 					hostToConnect,
-					portToConnect)
-				);
+					portToConnect));
+		authorized.ifPresent(request -> resolvedDestination =
+				request.resolvedDestinationAddress().orElseThrow());
+		return authorized.isPresent();
 	}
 
     @Override

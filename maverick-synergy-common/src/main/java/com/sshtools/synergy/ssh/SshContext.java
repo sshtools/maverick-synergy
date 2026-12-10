@@ -216,6 +216,7 @@ public abstract class SshContext extends ProtocolContext implements
 	public static final String KEX_SNTRUP761_25519_SHA512_OPENSSH = "sntrup761x25519-sha512@openssh.com";
 
 	protected int maximumSocketsBacklogPerRemotelyForwardedConnection = 50;
+	protected int maximumRemoteForwardListenersPerConnection = 10;
 	protected SocketConnectionFactory socketConnectionFactory = new DefaultSocketConnectionFactory();
 	
 	protected ComponentFactory<SshCompression> compressionsCS;
@@ -257,6 +258,7 @@ public abstract class SshContext extends ProtocolContext implements
 	protected boolean sendIgnorePacketOnIdle = false;
 	protected int idleConnectionTimeout = 600;
 	protected int idleAuthenticationTimeoutSeconds = 30;
+	protected int tlsHandshakeTimeoutSeconds = 30;
 	protected int keepAliveInterval = 30;
 	protected int keepAliveDataMaxLength = 128;
 
@@ -927,6 +929,21 @@ public abstract class SshContext extends ProtocolContext implements
 	}
 
 	/**
+	 * Maximum number of remote forwarding listeners a connection may create.
+	 * A negative value disables the limit.
+	 */
+	public int getMaximumRemoteForwardListenersPerConnection() {
+		return maximumRemoteForwardListenersPerConnection;
+	}
+
+	/**
+	 * Set the maximum number of remote forwarding listeners per connection.
+	 */
+	public void setMaximumRemoteForwardListenersPerConnection(int maximumRemoteForwardListenersPerConnection) {
+		this.maximumRemoteForwardListenersPerConnection = maximumRemoteForwardListenersPerConnection;
+	}
+
+	/**
 	 * Get the ciphers for the Server->Client stream.
 	 * 
 	 * @return the Server-Client ciphers in order of preference
@@ -1379,6 +1396,18 @@ public abstract class SshContext extends ProtocolContext implements
 	
 	public void setIdleAuthenticationTimeoutSeconds(int idleAuthenticationTimeoutSeconds) {
 		this.idleAuthenticationTimeoutSeconds = idleAuthenticationTimeoutSeconds;
+	}
+
+	/**
+	 * Maximum time allowed for a raw TLS handshake after the socket is accepted.
+	 * Zero or a negative value disables the limit.
+	 */
+	public int getTlsHandshakeTimeoutSeconds() {
+		return tlsHandshakeTimeoutSeconds;
+	}
+
+	public void setTlsHandshakeTimeoutSeconds(int tlsHandshakeTimeoutSeconds) {
+		this.tlsHandshakeTimeoutSeconds = tlsHandshakeTimeoutSeconds;
 	}
 
 	public int getMinDHGroupExchangeKeySize() {

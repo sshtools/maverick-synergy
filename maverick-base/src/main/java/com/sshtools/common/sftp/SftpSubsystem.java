@@ -46,6 +46,7 @@ import com.sshtools.common.events.EventCodes;
 import com.sshtools.common.events.EventServiceImplementation;
 import com.sshtools.common.files.AbstractFileFactory;
 import com.sshtools.common.files.FileExistsException;
+import com.sshtools.common.files.UploadQuota;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.permissions.PermissionDeniedException;
 import com.sshtools.common.policy.FileSystemPolicy;
@@ -760,16 +761,12 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			try {
 				id = (int) bar.readInt();
 				path = checkDefaultPath(bar.readString(charsetEncoding));
+				fireRmDirEvent(path, started, null);
 				nfs.removeDirectory(path);
 
-				try {
-					fireRmDirEvent(path, started, null);
-					sendStatusMessage(id, STATUS_FX_OK,
-							"The directory was removed");
-
-				} catch (SftpStatusEventException ex) {
-					sendStatusMessage(id, ex.getStatus(), ex.getMessage());
-				}
+				sendStatusMessage(id, STATUS_FX_OK, "The directory was removed");
+			} catch (SftpStatusEventException ex) {
+				sendStatusMessage(id, ex.getStatus(), ex.getMessage());
 
 			} catch (FileNotFoundException ioe) {
 				fireRmDirEvent(path, started, ioe);
@@ -830,15 +827,12 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 				id = (int) bar.readInt();
 				oldpath = bar.readString(charsetEncoding);
 				newpath = bar.readString(charsetEncoding);
+				fireRenameFileEvent(oldpath, newpath, started, null);
 				nfs.renameFile(checkDefaultPath(oldpath),
 						checkDefaultPath(newpath));
-
-				try {
-					fireRenameFileEvent(oldpath, newpath, started, null);
-					sendStatusMessage(id, STATUS_FX_OK, "The file was renamed");
-				} catch (SftpStatusEventException ex) {
-					sendStatusMessage(id, ex.getStatus(), ex.getMessage());
-				}
+				sendStatusMessage(id, STATUS_FX_OK, "The file was renamed");
+			} catch (SftpStatusEventException ex) {
+				sendStatusMessage(id, ex.getStatus(), ex.getMessage());
 			} catch (FileNotFoundException ioe) {
 				fireRenameFileEvent(oldpath, newpath, started, ioe);
 				sendStatusMessage(id, STATUS_FX_NO_SUCH_FILE, ioe.getMessage());
@@ -900,14 +894,11 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 				id = (int) bar.readInt();
 
 				path = checkDefaultPath(bar.readString(charsetEncoding));
+				fireRemoveFileEvent(path, started, null);
 				nfs.removeFile(path);
-
-				try {
-					fireRemoveFileEvent(path, started, null);
-					sendStatusMessage(id, STATUS_FX_OK, "The file was removed");
-				} catch (SftpStatusEventException ex) {
-					sendStatusMessage(id, ex.getStatus(), ex.getMessage());
-				}
+				sendStatusMessage(id, STATUS_FX_OK, "The file was removed");
+			} catch (SftpStatusEventException ex) {
+				sendStatusMessage(id, ex.getStatus(), ex.getMessage());
 			} catch (FileIsDirectoryException fed) {
 				fireRemoveFileEvent(path, started, fed);
 				sendStatusMessage(id, SSH_FX_FILE_IS_A_DIRECTORY, fed.getMessage());
@@ -1216,7 +1207,6 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			int id = -1;
 			TransferEvent evt = null;
 			Date started = new Date();
-
 			try {
 
 				// Extract the read request from the message
@@ -1387,6 +1377,9 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			int id = -1;
 			TransferEvent evt = null;
 			Date started = new Date();
+			boolean quotaReserved = false;
+			boolean quotaCommitted = false;
+			int quotaAmount = 0;
 			
 			try {
 				id = (int) bar.readInt();
@@ -1402,23 +1395,20 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 								- SftpLimits.READ_RESPONSE_OVERHEAD, "SFTP WRITE");
 
 				if(filePolicy.hasUploadQuota()) {
-					if(!con.containsProperty("uploadQuota")) {
-						con.setProperty("uploadQuota", Long.valueOf(0L));
-					}
-					Long quota = (Long) con.getProperty("uploadQuota");
-					if(quota + count > filePolicy.getConnectionUploadQuota()) {
+					if(!UploadQuota.reserve(con, filePolicy.getConnectionUploadQuota(), count)) {
 						sendStatusMessage(id, SSH_FX_QUOTA_EXCEEDED, "User upload quota exceeded");
 						return;
 					}
-					
-					con.setProperty("uploadQuota", Long.valueOf(quota + count));
+					quotaReserved = true;
+					quotaAmount = count;
 				}
 				try {	
 					
 					nfs.writeFile(handle, offset, bar.array(), bar.getPosition(),
 							count);
-	
+
 					evt.bytesWritten += count;
+					quotaCommitted = true;
 
 
 					if(context.getPolicy(FileSystemPolicy.class).isSftpReadWriteEvents()) {
@@ -1448,6 +1438,8 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 					sendStatusMessage(id, STATUS_FX_OK,
 							"The write completed successfully");
 				} catch(SftpStatusEventException ex) {
+					UploadQuota.rollback(con, quotaAmount);
+					quotaReserved = false;
 					sendStatusMessage(id, ex.getStatus(), ex.getMessage());
 				}
 				
@@ -1477,6 +1469,9 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 				}
 				sendStatusMessage(id, STATUS_FX_FAILURE, ioe2.getMessage());
 			} finally {
+				if (quotaReserved && !quotaCommitted) {
+					UploadQuota.rollback(con, quotaAmount);
+				}
 				bar.close();
 			}
 			
@@ -2076,16 +2071,14 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 				evt.started = new Date();
 				evt.path = path;
 
+				fireOpenDirectoryEvent(path, started, null, null);
 				byte[] handle = nfs.openDirectory(path);
 				evt.handle = handle;
-				try {
-					fireOpenDirectoryEvent(path, started, handle, null);
-					openFolderHandles.put(new String(handle), evt);
-					sendHandleMessage(id, handle);
-				} catch (SftpStatusEventException ex) {
-					sendStatusMessage(id, ex.getStatus(), ex.getMessage());
-				}
+				openFolderHandles.put(new String(handle), evt);
+				sendHandleMessage(id, handle);
 				return;
+			} catch (SftpStatusEventException ex) {
+				sendStatusMessage(id, ex.getStatus(), ex.getMessage());
 			} catch (FileNotFoundException ioe) {
 				fireOpenDirectoryEvent(path, started, null, ioe);
 				sendStatusMessage(id, STATUS_FX_NO_SUCH_FILE, ioe.getMessage());
@@ -2127,8 +2120,9 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 	}
 
 	public void sendStatusMessage(int id, int reason, String description) {
+		String safeDescription = redactStatusDescription(reason);
 		if(Log.isDebugEnabled())
-			Log.debug("Sending SSH_FXP_STATUS: : " + description + " reason="
+			Log.debug("SFTP status detail (server-only): " + description + " reason="
 					+ reason);
 		try {
 			Packet baw = new Packet(1024);
@@ -2137,13 +2131,44 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			baw.writeInt(reason);
 
 			if (version > 2) {
-				baw.writeString(description, charsetEncoding);
+				baw.writeString(safeDescription, charsetEncoding);
 				baw.writeString("");
 			}
 
 			sendMessage(baw);
 		} catch (IOException ex) {
 			session.close();
+		}
+	}
+
+	private String redactStatusDescription(int reason) {
+		switch (reason) {
+		case STATUS_FX_OK:
+			return "The operation completed successfully";
+		case STATUS_FX_EOF:
+			return "End of file";
+		case STATUS_FX_NO_SUCH_FILE:
+			return "File not found";
+		case STATUS_FX_PERMISSION_DENIED:
+			return "Permission denied";
+		case SSH_FX_FILE_IS_A_DIRECTORY:
+			return "The target is a directory";
+		case STATUS_FX_FAILURE:
+			return "The operation failed";
+		case SftpStatusException.SSH_FX_BAD_MESSAGE:
+			return "Invalid request";
+		case SftpStatusException.SSH_FX_NO_CONNECTION:
+			return "Connection unavailable";
+		case SftpStatusException.SSH_FX_CONNECTION_LOST:
+			return "Connection lost";
+		case STATUS_FX_OP_UNSUPPORTED:
+			return "Operation not supported";
+		case SSH_FX_FILE_ALREADY_EXISTS:
+			return "File already exists";
+		case SSH_FX_QUOTA_EXCEEDED:
+			return "Quota exceeded";
+		default:
+			return "The operation could not be completed";
 		}
 	}
 
@@ -2321,17 +2346,12 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 					attrs = SftpFileAttributesBuilder.of(bar, version, charsetEncoding).build();
 				}
 				
+				fireMakeDirectoryEvent(path, started, null);
 				boolean exists = nfs.fileExists(path);
 				if (!exists && nfs.makeDirectory(path, attrs)) {
 
-					try {
-						fireMakeDirectoryEvent(path, started, null);
-
-						sendStatusMessage(id, STATUS_FX_OK,
-								"The operation completed sucessfully");
-					} catch (SftpStatusEventException ex) {
-						sendStatusMessage(id, ex.getStatus(), ex.getMessage());
-					}
+					sendStatusMessage(id, STATUS_FX_OK,
+							"The operation completed sucessfully");
 				} else {
 
 					try {
@@ -2346,6 +2366,8 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 				}
 
 				return;
+			} catch (SftpStatusEventException ex) {
+				sendStatusMessage(id, ex.getStatus(), ex.getMessage());
 			} catch (FileExistsException fe) {
 				fireMakeDirectoryEvent(path, started, fe);
 				sendStatusMessage(id, STATUS_FX_FAILURE, "File already exists");
@@ -2445,6 +2467,49 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			nfs.populateEvent(event);
 		}
 		EventServiceImplementation.getInstance().fireEvent(event);
+	}
+
+	public void authorizeSftpRead(String path, byte[] handle, long bytesExpected) {
+		fireEvent(new Event(this, EventCodes.EVENT_SFTP_FILE_DOWNLOAD_INIT, true)
+				.addAttribute(EventCodes.ATTRIBUTE_CONNECTION, con)
+				.addAttribute(EventCodes.ATTRIBUTE_FILE_NAME, path)
+				.addAttribute(EventCodes.ATTRIBUTE_HANDLE, handle)
+				.addAttribute(EventCodes.ATTRIBUTE_BYTES_EXPECTED, bytesExpected)
+				.addAttribute(EventCodes.ATTRIBUTE_OPERATION_STARTED, new Date())
+				.addAttribute(EventCodes.ATTRIBUTE_OPERATION_FINISHED, new Date()));
+	}
+
+	public void authorizeSftpWrite(String path, byte[] handle, long bytesExpected) {
+		fireEvent(new Event(this, EventCodes.EVENT_SFTP_FILE_UPLOAD_INIT, true)
+				.addAttribute(EventCodes.ATTRIBUTE_CONNECTION, con)
+				.addAttribute(EventCodes.ATTRIBUTE_FILE_NAME, path)
+				.addAttribute(EventCodes.ATTRIBUTE_HANDLE, handle)
+				.addAttribute(EventCodes.ATTRIBUTE_BYTES_EXPECTED, bytesExpected)
+				.addAttribute(EventCodes.ATTRIBUTE_OPERATION_STARTED, new Date())
+				.addAttribute(EventCodes.ATTRIBUTE_OPERATION_FINISHED, new Date()));
+	}
+
+	public void accountSftpTransfer(String path, byte[] handle, long bytesTransferred,
+			boolean write, Date started, Exception error) {
+		fireEvent(new Event(this, write
+				? EventCodes.EVENT_SFTP_FILE_UPLOAD_COMPLETE
+				: EventCodes.EVENT_SFTP_FILE_DOWNLOAD_COMPLETE, error)
+				.addAttribute(EventCodes.ATTRIBUTE_CONNECTION, con)
+				.addAttribute(EventCodes.ATTRIBUTE_FILE_NAME, path)
+				.addAttribute(EventCodes.ATTRIBUTE_HANDLE, handle)
+				.addAttribute(write ? EventCodes.ATTRIBUTE_BYTES_WRITTEN
+						: EventCodes.ATTRIBUTE_BYTES_READ, bytesTransferred)
+				.addAttribute(EventCodes.ATTRIBUTE_BYTES_TRANSFERED, bytesTransferred)
+				.addAttribute(EventCodes.ATTRIBUTE_OPERATION_STARTED, started)
+				.addAttribute(EventCodes.ATTRIBUTE_OPERATION_FINISHED, new Date()));
+	}
+
+	public void authorizeSftpRename(String oldPath, String newPath) {
+		fireRenameFileEvent(oldPath, newPath, new Date(), null);
+	}
+
+	public void authorizeSftpRemove(String path) {
+		fireRemoveFileEvent(path, new Date(), null);
 	}
 
 	abstract class FileSystemOperation extends ConnectionAwareTask {

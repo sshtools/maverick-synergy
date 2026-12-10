@@ -57,6 +57,7 @@ public class RemoteForwardingChannel<T extends SshContext> extends AbstractRemot
     protected String originatingHost;
     /**Tunnel startpoint port number*/
     protected int originatingPort;
+	private InetSocketAddress resolvedDestination;
 
 	/**
 	 * Constructs a forwarding channel of the type "forwarded-tcpip"
@@ -206,13 +207,15 @@ public class RemoteForwardingChannel<T extends SshContext> extends AbstractRemot
 			hostToConnect = request.destinationAddress();
 			portToConnect = request.destinationPort();
 
-			boolean success = getContext().getForwardingPolicy().validate(
+			var authorized = getContext().getForwardingPolicy().resolveAndValidate(
 					getConnectionProtocol().getTransport().getConnection(),
 					ForwardingRole.CONNECT,
 					ForwardingType.REMOTE, ForwardingRequest.ofTcpDestination(
 						hostToConnect,
-						portToConnect)
-					);
+						portToConnect));
+			authorized.ifPresent(resolved -> resolvedDestination =
+					resolved.resolvedDestinationAddress().orElseThrow());
+			boolean success = authorized.isPresent();
 
 			if(Log.isDebugEnabled()) {
 				Log.debug("Forwarding policy has "
@@ -268,8 +271,7 @@ public class RemoteForwardingChannel<T extends SshContext> extends AbstractRemot
 
 	@Override
 	protected SocketAddress createSocketAddress() {
-		return new InetSocketAddress(hostToConnect,
-				portToConnect);
+		return resolvedDestination;
 	}
 
 	@Override

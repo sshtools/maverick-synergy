@@ -28,6 +28,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.ssh.SshException;
@@ -71,6 +72,9 @@ public class SshPublicKeyFileFactory {
 
 	public static final int OPENSSH_FORMAT = 0;
 	public static final int SECSH_FORMAT = 1;
+	private static final int MAX_KEY_DECODE_DEPTH = 4;
+	private static final int MAX_TOTAL_KEY_BYTES = 1024 * 1024;
+	private static final ThreadLocal<DecodeState> DECODE_STATE = new ThreadLocal<>();
 
 	/**
 	 * Decode an SSH2 encoded public key as specified in the SSH2 transport
@@ -99,6 +103,7 @@ public class SshPublicKeyFileFactory {
 	public static SshPublicKey decodeSSH2PublicKey(byte[] encoded)
 			throws IOException {
 
+		DecodeState state = beginDecode(encoded.length);
 		ByteArrayReader bar = new ByteArrayReader(encoded);
 		try {
 
@@ -109,6 +114,7 @@ public class SshPublicKeyFileFactory {
 						.getInstance().supportedPublicKeys()
 						.getInstance(algorithm);
 				publickey.init(encoded, 0, encoded.length);
+				requireExactEncoding(publickey, encoded);
 				return publickey;
 			} catch (SshException ex) {
 				throw new SshIOException(ex);
@@ -118,19 +124,67 @@ public class SshPublicKeyFileFactory {
 					"An error occurred parsing a public key file! Is the file corrupt?");
 		} finally {
 			bar.close();
+			endDecode(state);
 		}
 	}
 
 	public static SshPublicKey decodeSSH2PublicKey(String algorithm,
 			byte[] encoded) throws IOException {
+		DecodeState state = beginDecode(encoded.length);
 		try {
 			SshPublicKey publickey = (SshPublicKey) ComponentManager
 					.getInstance().supportedPublicKeys().getInstance(algorithm);
 			publickey.init(encoded, 0, encoded.length);
+			requireExactEncoding(publickey, encoded);
 			return publickey;
 		} catch (SshException ex) {
 			throw new SshIOException(ex);
+		} finally {
+			endDecode(state);
 		}
+	}
+
+	private static DecodeState beginDecode(int length) throws IOException {
+		DecodeState state = DECODE_STATE.get();
+		boolean root = state == null;
+		if (root) {
+			state = new DecodeState();
+			DECODE_STATE.set(state);
+		}
+		state.depth++;
+		state.bytes += length;
+		if (state.depth > MAX_KEY_DECODE_DEPTH || state.bytes > MAX_TOTAL_KEY_BYTES) {
+			state.depth--;
+			state.bytes -= length;
+			if (root) {
+				DECODE_STATE.remove();
+			}
+			throw new IOException("Public key decode limits exceeded");
+		}
+		return state;
+	}
+
+	private static void endDecode(DecodeState state) {
+		state.depth--;
+		if (state.depth == 0) {
+			DECODE_STATE.remove();
+		}
+	}
+
+	private static void requireExactEncoding(SshPublicKey publickey, byte[] encoded)
+			throws IOException {
+		try {
+			if (!Arrays.equals(publickey.getEncoded(), encoded)) {
+				throw new IOException("Trailing data after encoded public key");
+			}
+		} catch (SshException e) {
+			throw new SshIOException(e);
+		}
+	}
+
+	private static final class DecodeState {
+		private int depth;
+		private long bytes;
 	}
 
 	/**

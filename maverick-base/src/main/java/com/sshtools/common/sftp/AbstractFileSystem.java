@@ -44,6 +44,7 @@ import com.sshtools.common.events.Event;
 import com.sshtools.common.events.EventCodes;
 import com.sshtools.common.files.AbstractFile;
 import com.sshtools.common.files.AbstractFileFactory;
+import com.sshtools.common.files.FileCopyGuard;
 import com.sshtools.common.files.FileVolume;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.permissions.PermissionDeniedException;
@@ -176,24 +177,32 @@ public final class AbstractFileSystem {
 		if(Log.isDebugEnabled())
 			Log.debug("Creating directory " + path);
 
-		if(path.equals("/")) {
+		String normalizedPath = path;
+		while (normalizedPath.length() > 1
+				&& (normalizedPath.endsWith("/") || normalizedPath.endsWith("\\"))) {
+			normalizedPath = normalizedPath.substring(0, normalizedPath.length() - 1);
+		}
+		AbstractFile f = resolveFile(normalizedPath, con);
+		AbstractFile parent = f.getParentFile();
+		if (parent == null) {
 			throw new PermissionDeniedException("Unable to create root file");
 		}
-		String parentPath = FileUtils.getParentPath(path);
-		AbstractFile parent = resolveFile(parentPath, con);
+		String canonicalParentPath = parent.getCanonicalPath();
+		parent = resolveFile(canonicalParentPath, con);
+		f = parent.resolveFile(f.getName());
 		
 		if (!parent.isWritable()) {
-			throw new PermissionDeniedException("The user does not have permission to write/create in " + parentPath);
+			throw new PermissionDeniedException("The user does not have permission to write/create in the target parent");
 		}
 		
 		if(getConnection().getContext().getPolicy(FileSystemPolicy.class).isMkdirParentMustExist() && !parent.exists()) {
 			throw new FileNotFoundException("The parent folder does not exist!");
 		}
 		
-		AbstractFile f = resolveFile(path, con);
-		
 		if (f.createFolder()) {
-			f.setAttributes(attrs);
+			if (attrs != null) {
+				f.setAttributes(attrs);
+			}
 
 			boolean exists = f.exists();
 			return exists;
@@ -338,6 +347,14 @@ public final class AbstractFileSystem {
 
 		if(f.isDirectory()) {
 			throw new PermissionDeniedException("File cannot be opened as it is a Directory");
+		}
+		int openFlags = flags.intValue();
+		boolean writeRequested = (openFlags & (OPEN_WRITE | OPEN_APPEND | OPEN_CREATE
+				| OPEN_TRUNCATE | OPEN_EXCLUSIVE)) != 0
+				|| accessFlags.filter(access -> (access.intValue()
+						& (ACL.ACE4_WRITE_DATA | ACL.ACE4_APPEND_DATA)) != 0).isPresent();
+		if (writeRequested && !f.isWritable()) {
+			throw new PermissionDeniedException("The user does not have permission to write " + path);
 		}
 
 		// Record the open file
@@ -541,7 +558,12 @@ public final class AbstractFileSystem {
 		}
 	}
 	
-	public void copyFile(String oldpath, String newpath, boolean overwrite) 
+	public long copyFile(String oldpath, String newpath, boolean overwrite)
+			throws PermissionDeniedException, FileNotFoundException, FileAlreadyExistsException, IOException {
+		return copyFile(oldpath, newpath, overwrite, SftpLimits.MAX_EXTENSION_WORK_BYTES);
+	}
+
+	public long copyFile(String oldpath, String newpath, boolean overwrite, long workLimit)
 			throws PermissionDeniedException, FileNotFoundException, FileAlreadyExistsException, IOException {
 		
 		AbstractFile f1 = fileFactory.getFile(oldpath);
@@ -554,16 +576,104 @@ public final class AbstractFileSystem {
 		if(f2.exists() && f2.isDirectory()) {
 			f2 = fileFactory.getFile(FileUtils.checkEndsWithSlash(f2.getAbsolutePath()) + f1.getName());
 		}
+
+		if (f2.exists() && f1.getCanonicalPath().equals(f2.getCanonicalPath())) {
+			throw new IOException("A file cannot be copied onto itself");
+		}
 		
 		if(f2.exists() && !overwrite) {
 			throw new FileAlreadyExistsException(newpath);
 		}
 
-		if (f2.exists() && !f2.isWritable()) {
+		if (!f2.isWritable()) {
 			throw new PermissionDeniedException("User does not have permission to write " + newpath);
 		}
 
-		f2.copyFrom(f1);
+		long snapshot = copyFileLength(f1, 0, new int[1]);
+		if (snapshot > SftpLimits.MAX_EXTENSION_WORK_BYTES || snapshot > workLimit) {
+			throw new IOException("copy-file exceeds the configured extension work limit");
+		}
+		return copyBounded(f1, f2, workLimit, 0, new int[1]);
+	}
+
+	public long copyFileLength(String sourcePath, String destinationPath)
+			throws IOException, PermissionDeniedException {
+		AbstractFile source = fileFactory.getFile(sourcePath);
+		AbstractFile destination = fileFactory.getFile(destinationPath);
+		if (destination.exists() && destination.isDirectory()) {
+			destination = destination.resolveFile(source.getName());
+		}
+		if (destination.exists() && source.getCanonicalPath().equals(destination.getCanonicalPath())) {
+			throw new IOException("A file cannot be copied onto itself");
+		}
+		return copyFileLength(source, 0, new int[1]);
+	}
+
+	private long copyFileLength(AbstractFile file, int depth, int[] entries)
+			throws IOException, PermissionDeniedException {
+		if (++entries[0] > 100_000 || depth > 128) {
+			throw new IOException("copy-file exceeds the configured extension work limit");
+		}
+		if (file.isDirectory()) {
+			long total = 0;
+			for (AbstractFile child : file.getChildren(SftpLimits.MAX_DIRECTORY_ENTRIES + 1)) {
+				total += copyFileLength(child, depth + 1, entries);
+				if (total > SftpLimits.MAX_EXTENSION_WORK_BYTES) {
+					throw new IOException("copy-file exceeds the configured extension work limit");
+				}
+			}
+			return total;
+		}
+		if (!file.isFile()) {
+			throw new IOException("Cannot copy an object that is not a regular file");
+		}
+		long size = file.length();
+		if (size < 0 || size > SftpLimits.MAX_EXTENSION_WORK_BYTES) {
+			throw new IOException("copy-file exceeds the configured extension work limit");
+		}
+		return size;
+	}
+
+	private long copyBounded(AbstractFile source, AbstractFile destination, long remaining,
+			int depth, int[] entries) throws IOException, PermissionDeniedException {
+		if (remaining < 0 || ++entries[0] > 100_000 || depth > 128) {
+			throw new IOException("copy-file exceeds the configured extension work limit");
+		}
+		boolean root = FileCopyGuard.enter(source, destination);
+		try {
+			if (source.isDirectory()) {
+				destination.createFolder();
+				long copied = 0;
+				for (AbstractFile child : source.getChildren(SftpLimits.MAX_DIRECTORY_ENTRIES + 1)) {
+					long count = copyBounded(child, destination.resolveFile(child.getName()),
+							remaining - copied, depth + 1, entries);
+					copied += count;
+				}
+				return copied;
+			}
+			if (!source.isFile()) {
+				throw new IOException("Cannot copy an object that is not a regular file");
+			}
+			byte[] buffer = new byte[65525];
+			long copied = 0;
+			try (var input = source.getInputStream(); var output = destination.getOutputStream()) {
+				while (copied < remaining) {
+					int maximum = (int) Math.min(buffer.length, remaining - copied);
+					int read = input.read(buffer, 0, maximum);
+					if (read < 0) {
+						break;
+					}
+					output.write(buffer, 0, read);
+					copied += read;
+				}
+				if (copied == remaining && input.read() >= 0) {
+					throw new IOException("copy-file source changed beyond the approved snapshot");
+				}
+			}
+			return copied;
+		} finally {
+			FileCopyGuard.exit(root);
+		}
 	}
 
 	public String getDefaultPath() throws IOException, PermissionDeniedException {
@@ -599,6 +709,9 @@ public final class AbstractFileSystem {
 			throws PermissionDeniedException, IOException, FileNotFoundException {
 
 		AbstractFile f = resolveFile(path, con);
+		if (!f.isWritable()) {
+			throw new PermissionDeniedException("User does not have permission to change attributes on " + path);
+		}
 		f.setAttributes(attrs);
 	}
 
@@ -608,9 +721,15 @@ public final class AbstractFileSystem {
 		String shandle = handleToString(handle);
 		if (openFiles.containsKey(shandle)) {
 			OpenFile f = openFiles.get(shandle);
+			if (!f.getFile().isWritable()) {
+				throw new PermissionDeniedException("User does not have permission to change file attributes");
+			}
 			f.getFile().setAttributes(attrs);
 		} else if (openDirectories.containsKey(shandle)) {
 			OpenDirectory dir = openDirectories.get(shandle);
+			if (!dir.getFile().isWritable()) {
+				throw new PermissionDeniedException("User does not have permission to change directory attributes");
+			}
 			dir.getFile().setAttributes(attrs);
 		} else
 			throw new InvalidHandleException(shandle);
@@ -631,12 +750,20 @@ public final class AbstractFileSystem {
 
 	public void createSymbolicLink(String link, String target)
 			throws UnsupportedFileOperationException, FileNotFoundException, IOException, PermissionDeniedException {
-		resolveFile(target, con).symlinkFrom(link);
+		AbstractFile file = resolveFile(target, con);
+		if (!file.isWritable()) {
+			throw new PermissionDeniedException("User does not have permission to create " + target);
+		}
+		file.symlinkFrom(link);
 	}
 
 	public void createLink(String link, String target)
 			throws UnsupportedFileOperationException, FileNotFoundException, IOException, PermissionDeniedException {
-		resolveFile(target, con).linkFrom(link);
+		AbstractFile file = resolveFile(target, con);
+		if (!file.isWritable()) {
+			throw new PermissionDeniedException("User does not have permission to create " + target);
+		}
+		file.linkFrom(link);
 	}
 
 	public boolean fileExists(String path) throws IOException, PermissionDeniedException {
@@ -758,47 +885,71 @@ public final class AbstractFileSystem {
 	}
 
 	
-	public void copyData(byte[] handle, UnsignedInteger64 offset, UnsignedInteger64 length, byte[] toHandle,
+	public long copyData(byte[] handle, UnsignedInteger64 offset, UnsignedInteger64 length, byte[] toHandle,
 			UnsignedInteger64 toOffset) throws IOException, PermissionDeniedException, InvalidHandleException {
-		
-		if(length.longValue() > 0) {
-			copyLength(handle, offset, length, toHandle, toOffset);
-		} else {
-			copyUntilEOF(handle, offset, toHandle, toOffset);
-		}			
-	}
-	
-	private void copyUntilEOF(byte[] handle, UnsignedInteger64 offset, byte[] toHandle, UnsignedInteger64 toOffset) throws InvalidHandleException, IOException, PermissionDeniedException {
-		
-		byte[] buffer = new byte[65525];
-		int r;
-		long read = 0L;
-		do {
-			r = readFile(handle, UnsignedInteger64.add(new UnsignedInteger64(read), offset), buffer, 0, buffer.length);
-			if(r > -1) {
-				writeFile(toHandle, UnsignedInteger64.add(new UnsignedInteger64(read), toOffset), buffer, 0, r);
-				read+=r;
-			}
-		} while(r > -1);
-		
+		long actualLength = copyDataLength(handle, offset, length, toHandle, toOffset);
+		return copyLength(handle, checkedOffset(offset, "copy-data source offset"), actualLength, toHandle,
+				checkedOffset(toOffset, "copy-data destination offset"));
 	}
 
-	private void copyLength(byte[] handle, UnsignedInteger64 offset, UnsignedInteger64 length, byte[] toHandle, UnsignedInteger64 toOffset) throws EOFException, InvalidHandleException, IOException, PermissionDeniedException {
-		
-		if(length.longValue() <= 0) {
-			throw new IllegalArgumentException("copyLength requires a positive length value");
+	public long copyDataLength(byte[] handle, UnsignedInteger64 offset, UnsignedInteger64 length, byte[] toHandle,
+			UnsignedInteger64 toOffset) throws IOException, PermissionDeniedException, InvalidHandleException {
+		long sourceOffset = checkedOffset(offset, "copy-data source offset");
+		long destinationOffset = checkedOffset(toOffset, "copy-data destination offset");
+		long requestedLength = checkedOffset(length, "copy-data length");
+		if (requestedLength > SftpLimits.MAX_EXTENSION_WORK_BYTES) {
+			throw new IOException("copy-data length exceeds the configured extension work limit");
 		}
+		AbstractFile source = getFileForHandle(handle);
+		AbstractFile destination = getFileForHandle(toHandle);
+		long sourceSize = source.length();
+		if (sourceOffset > sourceSize) {
+			throw new IOException("copy-data source offset is beyond end of file");
+		}
+		long available = sourceSize - sourceOffset;
+		long actualLength = requestedLength == 0 ? available : Math.min(requestedLength, available);
+		if (actualLength > SftpLimits.MAX_EXTENSION_WORK_BYTES
+				|| destinationOffset > Long.MAX_VALUE - actualLength) {
+			throw new IOException("copy-data range exceeds the configured extension work limit");
+		}
+		if (sameFile(source, destination)) {
+			long sourceEnd = sourceOffset + actualLength;
+			long destinationEnd = destinationOffset + actualLength;
+			if (actualLength == 0
+					|| (sourceOffset < destinationEnd && destinationOffset < sourceEnd)) {
+				throw new IOException("copy-data source and destination ranges overlap");
+			}
+		}
+		return actualLength;
+	}
+
+	private static long checkedOffset(UnsignedInteger64 value, String name) throws IOException {
+		if (value.bigIntValue().compareTo(java.math.BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+			throw new IOException(name + " is outside the supported range");
+		}
+		return value.longValue();
+	}
+
+	private long copyLength(byte[] handle, long offset, long length, byte[] toHandle, long toOffset)
+			throws InvalidHandleException, IOException, PermissionDeniedException {
 		byte[] buffer = new byte[65525];
 		long read = 0;
-		int r;
-		do {
-			r = readFile(handle, UnsignedInteger64.add(new UnsignedInteger64(read), offset), buffer, 0, (int) Math.min(buffer.length, length.longValue() - read));
-			if(r > -1) {
-				writeFile(toHandle, UnsignedInteger64.add(new UnsignedInteger64(read), toOffset), buffer, 0, r);
+		while (read < length) {
+			int r = readFile(handle, new UnsignedInteger64(offset + read), buffer, 0,
+					(int) Math.min(buffer.length, length - read));
+			if (r > 0) {
+				writeFile(toHandle, new UnsignedInteger64(toOffset + read), buffer, 0, r);
 				read += r;
+			} else {
+				break;
 			}
-		} while(r > -1 && read < length.longValue());
+		}
+		return read;
+	}
 
+	private boolean sameFile(AbstractFile left, AbstractFile right)
+			throws IOException, PermissionDeniedException {
+		return left.getCanonicalPath().equals(right.getCanonicalPath());
 	}
 
 	public boolean isMultipartTransferSupported(String path) throws PermissionDeniedException, IOException {
@@ -808,7 +959,10 @@ public final class AbstractFileSystem {
 	}
 
 	public MultipartTransfer startMultipartUpload(AbstractFile targetFile) throws PermissionDeniedException, IOException {
-		
+		if (!targetFile.isWritable()) {
+			throw new PermissionDeniedException("User does not have permission to write "
+					+ targetFile.getAbsolutePath());
+		}
 		MultipartTransfer mpt = targetFile.startMultipartUpload(targetFile);
 		
 		MultipartTransferRegistry.registerTransfer(mpt);

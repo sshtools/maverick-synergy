@@ -65,6 +65,11 @@ public class Ssh2DsaPrivateKey extends Ssh2BaseDsaPrivateKey implements SshDsaPr
             BigInteger y) throws SshException {
 		super(null);
 		try {
+			Ssh2DsaPublicKey.validateParameters(p, q, g, y);
+			if (x == null || x.signum() <= 0 || x.compareTo(q) >= 0
+					|| x.bitLength() > 256) {
+				throw new InvalidKeySpecException("DSA private parameter outside permitted bounds");
+			}
 			KeyFactory kf = JCEProvider.getProviderForAlgorithm(JCEAlgorithms.JCE_DSA)==null ? KeyFactory.getInstance(JCEAlgorithms.JCE_DSA) : KeyFactory.getInstance(JCEAlgorithms.JCE_DSA, JCEProvider.getProviderForAlgorithm(JCEAlgorithms.JCE_DSA));
 			DSAPrivateKeySpec spec = new DSAPrivateKeySpec(x,p,q,g);
 			super.prv = this.prv = (DSAPrivateKey) kf.generatePrivate(spec);

@@ -58,5 +58,8 @@ public interface CommandProvider<T extends Command> {
 	
 	public boolean supportsCommand(String command);
 
+	default boolean requiresAdministrativePermission(String command) {
+		return false;
+	}
 
 }

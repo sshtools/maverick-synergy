@@ -76,7 +76,9 @@ public class PosixChannelPtyTerminal extends AbstractPosixTerminal {
         this.output = pty.getSlaveOutput();
         this.reader = NonBlocking.nonBlocking(name, input, encoding());
         this.writer = new PrintWriter(new OutputStreamWriter(output, encoding()));
-        this.size = new Size(cols, rows);
+        this.size = new Size(
+                TerminalSafety.dimension(cols, TerminalSafety.DEFAULT_COLUMNS),
+                TerminalSafety.dimension(rows, TerminalSafety.DEFAULT_ROWS));
         parseInfoCmp();
         if (!paused) {
             resume();

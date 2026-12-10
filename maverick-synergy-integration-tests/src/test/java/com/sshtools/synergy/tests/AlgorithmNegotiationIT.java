@@ -74,8 +74,6 @@ class AlgorithmNegotiationIT extends AbstractSshIntegrationTest {
         SshContext.CIPHER_AES128_CTR,       // "aes128-ctr"
         SshContext.CIPHER_AES192_CTR,       // "aes192-ctr"
         SshContext.CIPHER_AES256_CTR,       // "aes256-ctr"
-        SshContext.CIPHER_AES128_CBC,       // "aes128-cbc"
-        SshContext.CIPHER_AES256_CBC,       // "aes256-cbc"
         SshContext.CIPHER_AES_GCM_128,      // "aes128-gcm@openssh.com"
         SshContext.CIPHER_AES_GCM_256,      // "aes256-gcm@openssh.com"
     })

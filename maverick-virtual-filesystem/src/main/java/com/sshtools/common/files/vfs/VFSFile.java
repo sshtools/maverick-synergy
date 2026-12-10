@@ -42,6 +42,7 @@ import org.apache.commons.vfs2.util.RandomAccessMode;
 import com.sshtools.common.files.AbstractFile;
 import com.sshtools.common.files.AbstractFileImpl;
 import com.sshtools.common.files.AbstractFileRandomAccess;
+import com.sshtools.common.files.FileCopyGuard;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.permissions.PermissionDeniedException;
 import com.sshtools.common.sftp.PosixPermissions.PosixPermissionsBuilder;
@@ -74,8 +75,9 @@ public class VFSFile extends AbstractFileImpl<VFSFile> {
 		return file;
 	}
 
-	public AbstractFile getParentFile() throws IOException {
-		return new VFSFile(file.getParent(), (VFSFileFactory) fileFactory);
+	public AbstractFile getParentFile() throws IOException, PermissionDeniedException {
+		FileObject parent = ((VFSFileFactory) fileFactory).getParent(file);
+		return parent == null ? null : new VFSFile(parent, (VFSFileFactory) fileFactory);
 	}
 	
 	public boolean exists() throws IOException {
@@ -201,7 +203,7 @@ public class VFSFile extends AbstractFileImpl<VFSFile> {
 
 		List<AbstractFile> children = new ArrayList<AbstractFile>();
 		for (FileObject f : file.getChildren()) {
-			children.add(new VFSFile(f, (VFSFileFactory) fileFactory));
+			children.add(resolveFile(f.getName().getBaseName()));
 		}
 		return children;
 	}
@@ -222,8 +224,13 @@ public class VFSFile extends AbstractFileImpl<VFSFile> {
 	@Override
 	public void copyFrom(AbstractFile src) throws IOException,
 			PermissionDeniedException {
-		if (src instanceof VFSFile) {
-			file.copyFrom(((VFSFile) src).file, new AllFileSelector());
+		if (src instanceof VFSFile && !src.isDirectory()) {
+			boolean copyRoot = FileCopyGuard.enter(src, this);
+			try {
+				file.copyFrom(((VFSFile) src).file, new AllFileSelector());
+			} finally {
+				FileCopyGuard.exit(copyRoot);
+			}
 		} else {
 			super.copyFrom(src);
 		}
@@ -380,7 +387,7 @@ public class VFSFile extends AbstractFileImpl<VFSFile> {
 
 	public AbstractFile resolveFile(String child) throws IOException,
 			PermissionDeniedException {
-		return new VFSFile(file.resolveFile(child),
+		return new VFSFile(((VFSFileFactory) fileFactory).resolveFile(file, child),
 				(VFSFileFactory) fileFactory);
 	}
 

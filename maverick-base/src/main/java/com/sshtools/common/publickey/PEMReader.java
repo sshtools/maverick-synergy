@@ -25,7 +25,11 @@ package com.sshtools.common.publickey;
 import java.io.IOException;
 import java.io.LineNumberReader;
 import java.io.Reader;
+import java.security.GeneralSecurityException;
 import java.util.Hashtable;
+
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 
 import com.sshtools.common.ssh.components.SshCipher;
 import com.sshtools.common.ssh.components.jce.AES128Cbc;
@@ -167,6 +171,9 @@ public class PEMReader extends PEM {
 
 		if (dekInfo != null) {
 			int comma = dekInfo.indexOf(',');
+			if (comma <= 0 || comma == dekInfo.length() - 1) {
+				throw new IOException("Invalid passphrase header");
+			}
 			String keyAlgorithm = dekInfo.substring(0, comma);
 
 			if (!"DES-EDE3-CBC".equalsIgnoreCase(keyAlgorithm)
@@ -176,6 +183,10 @@ public class PEMReader extends PEM {
 			}
 
 			String ivString = dekInfo.substring(comma + 1);
+			int expectedIvLength = "AES-128-CBC".equalsIgnoreCase(keyAlgorithm) ? 32 : 16;
+			if ((ivString.length() & 1) != 0 || ivString.length() != expectedIvLength) {
+				throw new IOException("Invalid passphrase IV");
+			}
 			byte[] iv = new byte[ivString.length() / 2];
 
 			for (int i = 0; i < ivString.length(); i += 2) {
@@ -186,7 +197,35 @@ public class PEMReader extends PEM {
 			byte[] keydata = null;
 			SshCipher cipher = null;
 
-			if ("DES-EDE3-CBC".equalsIgnoreCase(keyAlgorithm)) {
+			if (header.containsKey("KDF-Info")) {
+				if (!"PBKDF2-HMAC-SHA256".equals(header.get("KDF-Info"))
+						|| !"AES-128-CBC".equalsIgnoreCase(keyAlgorithm)) {
+					throw new IOException("Unsupported passphrase KDF");
+				}
+				String iterationsText = header.get("KDF-Iterations");
+				String saltText = header.get("KDF-Salt");
+				int iterations;
+				try {
+					iterations = Integer.parseInt(iterationsText);
+				} catch (RuntimeException e) {
+					throw new IOException("Invalid passphrase KDF iterations", e);
+				}
+				if (iterations < 1000 || iterations > 1000000 || saltText == null
+						|| saltText.length() < 32 || saltText.length() > 128
+						|| (saltText.length() & 1) != 0) {
+					throw new IOException("Invalid passphrase KDF parameters");
+				}
+				try {
+					byte[] salt = decodeHex(saltText);
+					PBEKeySpec spec = new PBEKeySpec(passphrase == null ? new char[0] : passphrase.toCharArray(),
+							salt, iterations, 128);
+					keydata = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+							.generateSecret(spec).getEncoded();
+				} catch (GeneralSecurityException | IllegalArgumentException e) {
+					throw new IOException("Unable to derive private key encryption key", e);
+				}
+				cipher = new AES128Cbc();
+			} else if ("DES-EDE3-CBC".equalsIgnoreCase(keyAlgorithm)) {
 				keydata = getKeyFromPassphrase(passphrase, iv, 24);
 				cipher = new TripleDesCbc();
 			} else if ("AES-128-CBC".equalsIgnoreCase(keyAlgorithm)) {
@@ -202,5 +241,17 @@ public class PEMReader extends PEM {
 			return plain;
 		}
 		return payload;
+	}
+
+	private byte[] decodeHex(String value) throws IOException {
+		byte[] decoded = new byte[value.length() / 2];
+		try {
+			for (int i = 0; i < decoded.length; i++) {
+				decoded[i] = (byte) Integer.parseInt(value.substring(i * 2, i * 2 + 2), 16);
+			}
+			return decoded;
+		} catch (NumberFormatException e) {
+			throw new IOException("Invalid hexadecimal key encryption parameter", e);
+		}
 	}
 }

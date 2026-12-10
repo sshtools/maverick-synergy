@@ -23,14 +23,23 @@ package com.sshtools.common.files;
  */
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.util.List;
+import java.util.stream.Collectors;
 
 import com.sshtools.common.events.Event;
 import com.sshtools.common.files.ReadOnlyFileFactory.ReadOnlyAbstractFile;
 import com.sshtools.common.permissions.PermissionDeniedException;
+import com.sshtools.common.sftp.MultipartTransfer;
+import com.sshtools.common.sftp.SftpFileAttributes;
 
 public class ReadOnlyFileFactory implements AbstractFileFactory<ReadOnlyAbstractFile> {
 
 	AbstractFileFactory<?> fileFactory;
+
+	private static PermissionDeniedException readOnly() {
+		return new PermissionDeniedException("The file system is read-only");
+	}
 	
 	public ReadOnlyFileFactory(AbstractFileFactory<?> fileFactory) {
 		this.fileFactory = fileFactory;
@@ -62,9 +71,101 @@ public class ReadOnlyFileFactory implements AbstractFileFactory<ReadOnlyAbstract
 			super(file);
 		}
 
+		private ReadOnlyAbstractFile wrap(AbstractFile target) {
+			return target == null ? null : new ReadOnlyAbstractFile(target);
+		}
+
 		@Override
 		public AbstractFileFactory<? extends AbstractFile> getFileFactory() {
 			return ReadOnlyFileFactory.this;
+		}
+
+		@Override
+		public ReadOnlyAbstractFile getParentFile() throws IOException, PermissionDeniedException {
+			return wrap(super.getParentFile());
+		}
+
+		@Override
+		public List<AbstractFile> getChildren() throws IOException, PermissionDeniedException {
+			return super.getChildren().stream().map(this::wrap).collect(Collectors.toUnmodifiableList());
+		}
+
+		@Override
+		public List<AbstractFile> getChildren(int maximumEntries) throws IOException, PermissionDeniedException {
+			return file.getChildren(maximumEntries).stream().map(this::wrap).collect(Collectors.toUnmodifiableList());
+		}
+
+		@Override
+		public ReadOnlyAbstractFile resolveFile(String child) throws IOException, PermissionDeniedException {
+			return wrap(super.resolveFile(child));
+		}
+
+		@Override
+		public boolean createFolder() throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public boolean createNewFile() throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public void truncate() throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public OutputStream getOutputStream() throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public OutputStream getOutputStream(boolean append) throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public AbstractFileRandomAccess openFile(boolean writeAccess) throws IOException, PermissionDeniedException {
+			if (writeAccess) {
+				throw readOnly();
+			}
+			return super.openFile(false);
+		}
+
+		@Override
+		public void setAttributes(SftpFileAttributes attrs) throws IOException {
+			throw new IOException(readOnly().getMessage(), readOnly());
+		}
+
+		@Override
+		public void copyFrom(AbstractFile src) throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public void moveTo(AbstractFile target) throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public boolean delete(boolean recursive) throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public void symlinkFrom(String target) throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public void linkFrom(String target) throws IOException, PermissionDeniedException {
+			throw readOnly();
+		}
+
+		@Override
+		public MultipartTransfer startMultipartUpload(AbstractFile targetFile) throws IOException, PermissionDeniedException {
+			throw readOnly();
 		}
 	}
 }

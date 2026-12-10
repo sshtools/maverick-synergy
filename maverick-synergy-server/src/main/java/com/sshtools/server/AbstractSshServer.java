@@ -385,7 +385,11 @@ public abstract class AbstractSshServer implements Closeable {
 	}
 	
 	protected void configureForwarding(SshServerContext sshContext, SocketChannel sc) throws IOException, SshException {
-		sshContext.getPolicy(ForwardingPolicy.class).allowForwarding();
+		boolean explicitlyConfigured = defaultPolicies.stream()
+				.anyMatch(ForwardingPolicy.class::isInstance);
+		if (!explicitlyConfigured) {
+			sshContext.setPolicy(ForwardingPolicy.class, forwardingPolicy);
+		}
 	}
 
 	public SshServerContext createServerContext(SshEngineContext daemonContext, SocketChannel sc)

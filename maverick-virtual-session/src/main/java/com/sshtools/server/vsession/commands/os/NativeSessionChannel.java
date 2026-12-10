@@ -48,6 +48,7 @@ import com.sshtools.common.ssh.ChannelEventListener;
 import com.sshtools.common.ssh.SshConnection;
 import com.sshtools.common.util.IOUtils;
 import com.sshtools.server.SessionChannelNG;
+import com.sshtools.server.vsession.TerminalSafety;
 import com.sshtools.synergy.ssh.TerminalModes;
 
 public class NativeSessionChannel extends SessionChannelNG {
@@ -70,7 +71,9 @@ public class NativeSessionChannel extends SessionChannelNG {
 
 	@Override
 	protected void changeWindowDimensions(int cols, int rows, int width, int height) {
-		setScreenSize(cols, rows);
+		setScreenSize(
+				TerminalSafety.dimension(cols, TerminalSafety.DEFAULT_COLUMNS),
+				TerminalSafety.dimension(rows, TerminalSafety.DEFAULT_ROWS));
 	}
 
 	@Override
@@ -87,8 +90,8 @@ public class NativeSessionChannel extends SessionChannelNG {
 	protected boolean allocatePseudoTerminal(String term, int cols, int rows, int width, int height,
 			TerminalModes modes) {
 		this.term = term;
-		this.cols = cols;
-		this.rows = rows;
+		this.cols = TerminalSafety.dimension(cols, TerminalSafety.DEFAULT_COLUMNS);
+		this.rows = TerminalSafety.dimension(rows, TerminalSafety.DEFAULT_ROWS);
 		return true;
 	}
 

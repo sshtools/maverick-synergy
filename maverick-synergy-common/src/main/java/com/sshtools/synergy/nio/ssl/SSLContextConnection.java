@@ -32,6 +32,7 @@ import java.nio.channels.SocketChannel;
 import java.security.KeyStore;
 import java.util.Iterator;
 import java.util.LinkedList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -42,6 +43,7 @@ import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManagerFactory;
 
 import com.sshtools.common.logger.Log;
+import com.sshtools.common.nio.IdleStateListener;
 import com.sshtools.common.util.Utils;
 import com.sshtools.synergy.nio.SelectorThread;
 import com.sshtools.synergy.nio.SocketConnection;
@@ -52,7 +54,7 @@ import com.sshtools.synergy.nio.SocketWriteCallback;
  * Using the Java 1.5 SSLEngine class this implementation wraps all protocol
  * traffic into SSL records.
  */
-public class SSLContextConnection extends SocketConnection {
+public class SSLContextConnection extends SocketConnection implements IdleStateListener {
 
 	static SSLContext sslContext = null;
 
@@ -65,7 +67,8 @@ public class SSLContextConnection extends SocketConnection {
     private ByteBuffer dummy;
     private SSLEngineResult.HandshakeStatus hsStatus;
     private SSLEngineResult.Status status;
-    private boolean initialHandshake;
+    private volatile boolean initialHandshake;
+    private final AtomicBoolean initialHandshakeCompleted = new AtomicBoolean();
     private boolean wantsWrite = false;
     ByteBuffer sourceBuffer;
     ByteBuffer destinationBuffer;
@@ -103,6 +106,7 @@ public class SSLContextConnection extends SocketConnection {
           this.socketChannel = (SocketChannel)channel;
           this.selectorThread = selectorThread;
           this.key = key;
+          getIdleStates().register(this);
 
           // Initialize SSL
           try {
@@ -232,6 +236,9 @@ public class SSLContextConnection extends SocketConnection {
      * @param applicationData ByteBuffer
      */
     public boolean processReadEvent() {
+        if (handshakeTimedOut()) {
+            return true;
+        }
 
         /* DEBUG */////Log.trace("Processing socket READ event");
 
@@ -398,11 +405,41 @@ public class SSLContextConnection extends SocketConnection {
      * Called when the initial handshake is complete. Here we can tell the
      * protocol engine that its connected.
      */
-    private void finishInitialHandshake() {
+    boolean finishInitialHandshake() {
+        if (!initialHandshakeCompleted.compareAndSet(false, true)) {
+            return false;
+        }
         initialHandshake = false;
         /* DEBUG */Log.debug("Completed handshake");
         protocolEngine.onSocketConnect(this);
+        return true;
     }
+
+    boolean handshakeTimedOut() {
+        if (!initialHandshake) {
+            return false;
+        }
+        return handshakeTimedOut(protocolEngine.getContext().getTlsHandshakeTimeoutSeconds());
+    }
+
+    boolean handshakeTimedOut(long timeoutSeconds) {
+        if (!initialHandshake) {
+            return false;
+        }
+        if (timeoutSeconds <= 0 ||
+                System.nanoTime() - acceptedTimeNanos < timeoutSeconds * 1_000_000_000L) {
+            return false;
+        }
+        Log.warn("Closing TLS connection after handshake timeout");
+        closeConnection();
+        return true;
+    }
+
+	@Override
+	public boolean idle() {
+		handshakeTimedOut();
+		return !initialHandshake || closed;
+	}
 
     /**
      * Perform initial handshake tasks.
@@ -494,6 +531,9 @@ public class SSLContextConnection extends SocketConnection {
      * @todo Implement this com.maverick.nio.SSLProtocolConnection2 method
      */
     public boolean processWriteEvent() {
+        if (handshakeTimedOut()) {
+            return true;
+        }
 
 
         /* DEBUG *///Log.trace("Processing socket WRITE event");

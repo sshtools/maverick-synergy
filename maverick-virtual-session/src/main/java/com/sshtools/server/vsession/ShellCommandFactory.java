@@ -40,6 +40,7 @@ import com.sshtools.server.vsession.commands.Env;
 import com.sshtools.server.vsession.commands.Exit;
 import com.sshtools.server.vsession.commands.Help;
 import com.sshtools.server.vsession.commands.Input;
+import com.sshtools.server.vsession.commands.Kill;
 import com.sshtools.server.vsession.commands.ShowLastError;
 import com.sshtools.server.vsession.commands.Sleep;
 import com.sshtools.server.vsession.commands.Source;
@@ -85,6 +86,7 @@ public class ShellCommandFactory extends CommandFactory<ShellCommand> {
 		commands.put("sleep", Sleep.class);
 		commands.put("catch", Catch.class);
 		commands.put("term", Term.class);
+		commands.put("kill", Kill.class);
 		
 	}
 	
@@ -100,6 +102,33 @@ public class ShellCommandFactory extends CommandFactory<ShellCommand> {
 			commands.addAll(factory.getSupportedCommands());
 		}
 		return commands;
+	}
+
+	public Set<String> getPermittedCommands(SshConnection connection) {
+		Set<String> permitted = new HashSet<>();
+		for (String command : getSupportedCommands()) {
+			if (isCommandPermitted(command, connection)) {
+				permitted.add(command);
+			}
+		}
+		return permitted;
+	}
+
+	public boolean isCommandPermitted(String command, SshConnection connection) {
+		var policy = connection.getContext().getPolicy(com.sshtools.common.shell.ShellPolicy.class);
+		if (!policy.checkCommandPermission(connection, command)) {
+			return false;
+		}
+		for (CommandProvider<? extends ShellCommand> factory : factories) {
+			if (factory.supportsCommand(command)
+					&& factory.requiresAdministrativePermission(command)
+					&& (!connection.isAuthenticated()
+							|| !policy.check(connection,
+									com.sshtools.common.shell.ShellPolicy.ShellPermission.ADMINISTRATIVE))) {
+				return false;
+			}
+		}
+		return true;
 	}
 	
 	@Override

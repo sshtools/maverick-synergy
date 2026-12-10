@@ -57,7 +57,7 @@ public class VirtualMount extends AbstractMount {
 		this.createMountFolder = createMountFolder;
 		this.lastModified = lastModified;
 		if (!isImaginary()) {
-			AbstractFile f = actualFileFactory.getFile(path);
+			AbstractFile f = actualFileFactory.getFile("");
 			this.path = f.getAbsolutePath();
 		}
 		
@@ -96,6 +96,14 @@ public class VirtualMount extends AbstractMount {
 			return this.path;
 		}
 
+	}
+
+	public String getRelativePath(String path) {
+		String thisMount = FileUtils.addTrailingSlash(mount);
+		String thisPath = FileUtils.addTrailingSlash(path);
+		return thisPath.length() >= thisMount.length()
+				? thisPath.substring(thisMount.length()).replaceFirst("/+$", "")
+				: "";
 	}
 
 	public boolean isCached() {

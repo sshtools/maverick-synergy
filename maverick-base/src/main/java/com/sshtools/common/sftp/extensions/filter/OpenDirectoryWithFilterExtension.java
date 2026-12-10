@@ -35,6 +35,7 @@ import com.sshtools.common.sftp.RegexSftpFileFilter;
 import com.sshtools.common.sftp.SftpExtension;
 import com.sshtools.common.sftp.SftpStatusEventException;
 import com.sshtools.common.sftp.SftpSubsystem;
+import com.sshtools.common.sftp.SftpStatusException;
 import com.sshtools.common.util.ByteArrayReader;
 
 public class OpenDirectoryWithFilterExtension implements SftpExtension {
@@ -60,16 +61,17 @@ public class OpenDirectoryWithFilterExtension implements SftpExtension {
 			filter = bar.readString(sftp.getCharsetEncoding());
 			boolean regex = bar.readBoolean();
 
-			
+			fireOpenDirectoryEvent(sftp, path, filter, started, null, null);
 			byte[] handle = fs.openDirectory(path, 
 					regex ? new RegexSftpFileFilter(filter) : new GlobSftpFileFilter(filter));
 
 			try {
-				fireOpenDirectoryEvent(sftp, path, filter, started, handle, null);
 				sftp.sendHandleMessage(requestId, handle);
 			} catch (SftpStatusEventException ex) {
 				sftp.sendStatusMessage(requestId, ex.getStatus(), ex.getMessage());
 			}
+		} catch (SftpStatusEventException ex) {
+			sftp.sendStatusMessage(requestId, ex.getStatus(), ex.getMessage());
 		} catch (FileNotFoundException ioe) {
 			fireOpenDirectoryEvent(sftp, path, filter, started, null, ioe);
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_NO_SUCH_FILE, ioe.getMessage());
@@ -80,6 +82,9 @@ public class OpenDirectoryWithFilterExtension implements SftpExtension {
 			fireOpenDirectoryEvent(sftp, path, filter, started, null, pde);
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_PERMISSION_DENIED,
 					pde.getMessage());
+		} catch (RuntimeException e) {
+			sftp.sendStatusMessage(requestId, SftpStatusException.SSH_FX_BAD_MESSAGE,
+					"Unsupported directory filter");
 		} finally {
 			bar.close();
 		}

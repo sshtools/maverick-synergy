@@ -35,6 +35,13 @@ import com.sshtools.synergy.ssh.SshContext;
  */
 public interface SocketHandler extends SelectorRegistrationListener, SelectionKeyAware {
 
+		/**
+		 * Record the time at which the accepted socket became the server's
+		 * responsibility.
+		 */
+		default void setAcceptedTimeNanos(long acceptedTimeNanos) {
+		}
+
         /**
          * Initialise this socket with a {@link ProtocolEngine} and the current
          * {@link SshEngine}.

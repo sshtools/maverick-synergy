@@ -25,7 +25,6 @@ package com.sshtools.common.publickey;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
@@ -33,7 +32,12 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ServiceLoader;
+import java.util.Set;
 
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.ssh.components.SshKeyPair;
@@ -222,14 +226,7 @@ public class SshPrivateKeyFileFactory {
 
 		SshPrivateKeyFile pub = create(key, passphrase, format);
 
-		FileOutputStream out = new FileOutputStream(toFile);
-
-		try {
-			out.write(pub.getFormattedKey());
-			out.flush();
-		} finally {
-			out.close();
-		}
+		writePrivateKeyAtomically(toFile.toPath(), pub.getFormattedKey());
 	}
 
 	/**
@@ -269,13 +266,52 @@ public class SshPrivateKeyFileFactory {
 
 		pub.changePassphrase(passphrase, newPassphrase);
 		
-		FileOutputStream out = new FileOutputStream(keyFile);
+		writePrivateKeyAtomically(keyFile.toPath(), pub.getFormattedKey());
+	}
 
+	private static void writePrivateKeyAtomically(Path target, byte[] contents) throws IOException {
+		Path parent = target.toAbsolutePath().getParent();
+		if (parent == null) {
+			throw new IOException("Private key target has no parent directory");
+		}
+		Files.createDirectories(parent);
+		Set<PosixFilePermission> permissions = PosixFilePermissions.fromString("rw-------");
+		Path temporary = null;
 		try {
-			out.write(pub.getFormattedKey());
-			out.flush();
+			try {
+				temporary = Files.createTempFile(parent, target.getFileName().toString() + ".", ".tmp",
+						PosixFilePermissions.asFileAttribute(permissions));
+			} catch (UnsupportedOperationException e) {
+				temporary = Files.createTempFile(parent, target.getFileName().toString() + ".", ".tmp");
+			}
+			try {
+				Files.setPosixFilePermissions(temporary, permissions);
+			} catch (UnsupportedOperationException e) {
+				temporary.toFile().setReadable(false, false);
+				temporary.toFile().setWritable(false, false);
+				temporary.toFile().setExecutable(false, false);
+				temporary.toFile().setReadable(true, true);
+				temporary.toFile().setWritable(true, true);
+			}
+			try (var channel = java.nio.channels.FileChannel.open(temporary,
+					StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+				var data = java.nio.ByteBuffer.wrap(contents);
+				while (data.hasRemaining()) {
+					channel.write(data);
+				}
+				channel.force(true);
+			}
+			try {
+				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
+						StandardCopyOption.REPLACE_EXISTING);
+			} catch (java.nio.file.AtomicMoveNotSupportedException e) {
+				Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+			}
+			temporary = null;
 		} finally {
-			out.close();
+			if (temporary != null) {
+				Files.deleteIfExists(temporary);
+			}
 		}
 	}
 

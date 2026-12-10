@@ -23,13 +23,15 @@ package com.sshtools.server;
  */
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.util.Collection;
-import java.util.Date;
 import java.util.HashSet;
 import java.util.Set;
 
 import com.sshtools.common.auth.AbstractPublicKeyAuthenticationProvider;
+import com.sshtools.common.publickey.CriticalOption;
 import com.sshtools.common.publickey.OpenSshCertificate;
+import com.sshtools.common.publickey.authorized.Patterns;
 import com.sshtools.common.ssh.SshConnection;
 import com.sshtools.common.ssh.SshException;
 import com.sshtools.common.ssh.components.SshPublicKey;
@@ -66,16 +68,34 @@ public class OpenSshCACertificateStoreImpl extends AbstractPublicKeyAuthenticati
 			return false;
 		}
 		
-		if(!new Date().after(cert.getValidAfter())) {
+		BigInteger now = BigInteger.valueOf(System.currentTimeMillis() / 1000L);
+		BigInteger validAfter = cert.getValidAfterValue().bigIntValue();
+		BigInteger validBefore = cert.getValidBeforeValue().bigIntValue();
+		if (now.compareTo(validAfter) < 0 || now.compareTo(validBefore) >= 0) {
 			return false;
 		}
 		
-		if(!new Date().before(cert.getValidBefore())) {
+		if (cert.getPrincipals().isEmpty() || !cert.getPrincipals().contains(con.getUsername())) {
 			return false;
 		}
-		
-		if(cert.getPrincipals().size() > 0) {
-			if(!cert.getPrincipals().contains(con.getUsername())) {
+
+		for (CriticalOption option : cert.getCriticalOptionsList()) {
+			if (!option.isKnown() || CriticalOption.FORCE_COMMAND.equals(option.getName())) {
+				return false;
+			}
+			if (CriticalOption.SOURCE_ADDRESS.equals(option.getName())) {
+				String value;
+				try {
+					value = option.getStringValue();
+					if (!Patterns.matchesWithCIDR(
+							java.util.Arrays.asList(value.split(",", -1)),
+							con.getRemoteIPAddress())) {
+						return false;
+					}
+				} catch (IOException | IllegalArgumentException | IllegalStateException e) {
+					return false;
+				}
+			} else {
 				return false;
 			}
 		}

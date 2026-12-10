@@ -23,6 +23,7 @@ package com.sshtools.sshd;
  */
 
 import com.sshtools.common.config.AdaptiveConfiguration;
+import com.sshtools.common.auth.UsernamePolicy;
 import com.sshtools.common.files.AbstractFileFactory;
 import com.sshtools.common.files.direct.NioFileFactory;
 import com.sshtools.common.files.direct.NioFileFactory.NioFileFactoryBuilder;
@@ -66,12 +67,13 @@ public final class AdaptiveConfigFileFactory implements FileFactory {
 
     @Override
     public AbstractFileFactory<?> getFileFactory(SshConnection con) throws IOException, PermissionDeniedException {
-        String username = con.getUsername();
+        String username = UsernamePolicy.requireValid(con.getUsername());
+        String home = UserHomeResolver.resolve(con).toString();
         String[] mountEntries = config.getMultipleConfig(AdaptiveConfiguration.VIRTUAL_MOUNT);
 
         if (mountEntries.length == 0) {
             // Default: mount the user's UNIX home directory at /
-            return buildFactory(username, "/", "/home/" + username);
+            return buildFactory(username, "/", home);
         }
 
         VirtualMountTemplate defaultMount = null;
@@ -101,7 +103,7 @@ public final class AdaptiveConfigFileFactory implements FileFactory {
         }
 
         if (defaultMount == null) {
-            return buildFactory(username, "/", "/home/" + username);
+            return buildFactory(username, "/", home);
         }
 
         try {

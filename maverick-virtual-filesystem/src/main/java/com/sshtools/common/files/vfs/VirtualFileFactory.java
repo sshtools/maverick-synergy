@@ -36,11 +36,12 @@ import java.util.Objects;
 
 import com.sshtools.common.files.AbstractFile;
 import com.sshtools.common.files.AbstractFileFactory;
+import com.sshtools.common.files.VirtualMountProvider;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.permissions.PermissionDeniedException;
 import com.sshtools.common.util.FileUtils;
 
-public class VirtualFileFactory implements AbstractFileFactory<VirtualFile> {
+public class VirtualFileFactory implements AbstractFileFactory<VirtualFile>, VirtualMountProvider {
 
 	protected boolean cached = true;
 	
@@ -81,7 +82,7 @@ public class VirtualFileFactory implements AbstractFileFactory<VirtualFile> {
 					true, false, homeMount.isCreateMountFolder(),
 					homeMount.lastModified());
 			if(defaultMount.isCreateMountFolder()) {
-				defaultMount.getActualFileFactory().getFile(defaultMount.getRoot()).createFolder();
+				defaultMount.getActualFileFactory().getFile("").createFolder();
 			}
 			mounts.add(defaultMount);
 		}
@@ -95,7 +96,7 @@ public class VirtualFileFactory implements AbstractFileFactory<VirtualFile> {
 			
 
 			if(vm.isCreateMountFolder()) {
-				vm.getActualFileFactory().getFile(vm.getRoot()).createFolder();
+				vm.getActualFileFactory().getFile("").createFolder();
 			}
 			mounts.add(vm);
 		}
@@ -172,6 +173,11 @@ public class VirtualFileFactory implements AbstractFileFactory<VirtualFile> {
 		}		
 		
 		return matched.toArray(new VirtualMount[0]);
+	}
+
+	@Override
+	public List<String> getVirtualMountPaths() {
+		return mounts.stream().map(VirtualMount::getMount).distinct().sorted().toList();
 	}
 
 	private boolean isRoot(String path) {
@@ -291,16 +297,106 @@ public class VirtualFileFactory implements AbstractFileFactory<VirtualFile> {
 		}
 
 		VirtualMount m = getMount(virtualPath);
+		AbstractFile actual = m.getActualFileFactory().getFile(relativeToMount(m, virtualPath));
+		ensureWithinRoot(actual, m);
+		VirtualMount governing = governingMount(actual, m);
+		if (governing != m) {
+			String root = canonicalPath(governing.getActualFileFactory().getFile(""));
+			String candidate = canonicalPath(actual);
+			actual = governing.getActualFileFactory().getFile(relativePath(root, candidate));
+			m = governing;
+		}
+
 		VirtualFile cached = getCachedObject(virtualPath);
 		if(Objects.nonNull(cached)) {
 			return cached;
 		}
-		VirtualFile f = new VirtualMappedFile(virtualPath, m, this);
+		VirtualFile f = new VirtualMappedFile(actual, m, this);
 		if (m.isCached()) {
 			cacheObject(f);
 		}
 		return f;
 
+	}
+
+	private String relativeToMount(VirtualMount mount, String path) {
+		String mountPath = FileUtils.addTrailingSlash(mount.getMount());
+		String targetPath = FileUtils.addTrailingSlash(path);
+		return targetPath.substring(Math.min(mountPath.length(), targetPath.length()))
+				.replaceFirst("/+$", "");
+	}
+
+	private VirtualMount governingMount(AbstractFile actual, VirtualMount lexicalMount)
+			throws IOException, PermissionDeniedException {
+		String candidate = canonicalPath(actual);
+		VirtualMount selected = null;
+		String selectedRoot = null;
+		int matchesAtSelectedDepth = 0;
+		for (VirtualMount mount : mounts) {
+			String root = canonicalPath(mount.getActualFileFactory().getFile(""));
+			if (candidate.equals(root) || candidate.startsWith(withTrailingSlash(root))) {
+				if (selected == null || root.length() > selectedRoot.length()) {
+					selected = mount;
+					selectedRoot = root;
+					matchesAtSelectedDepth = 1;
+				} else if (root.length() == selectedRoot.length()
+						&& !mount.equals(selected)) {
+					if (mount.equals(lexicalMount)) {
+						selected = mount;
+						matchesAtSelectedDepth = 1;
+					} else if (!selected.equals(lexicalMount)) {
+						matchesAtSelectedDepth++;
+					}
+				}
+			}
+		}
+		if (matchesAtSelectedDepth > 1) {
+			throw new PermissionDeniedException("The path maps ambiguously to multiple mounts");
+		}
+		if (selected == null) {
+			throw new PermissionDeniedException("The path does not map to a configured mount");
+		}
+		return selected;
+	}
+
+	private void ensureWithinRoot(AbstractFile actual, VirtualMount mount)
+			throws IOException, PermissionDeniedException {
+		String root = canonicalPath(mount.getActualFileFactory().getFile(""));
+		String candidate = canonicalPath(actual);
+		if (!candidate.equals(root) && !candidate.startsWith(withTrailingSlash(root))) {
+			throw new PermissionDeniedException("The resolved path crosses a mount boundary");
+		}
+	}
+
+	private static String canonicalPath(AbstractFile file)
+			throws IOException, PermissionDeniedException {
+		try {
+			return stripTrailingSlash(file.getCanonicalPath().replace('\\', '/'));
+		} catch (IOException | PermissionDeniedException e) {
+			AbstractFile parent = file.getParentFile();
+			if (parent == null) {
+				return stripTrailingSlash(file.getAbsolutePath().replace('\\', '/'));
+			}
+			return stripTrailingSlash(canonicalPath(parent) + "/" + file.getName());
+		}
+	}
+
+	private static String relativePath(String root, String candidate) {
+		if (candidate.equals(root)) {
+			return "";
+		}
+		return candidate.substring(root.length()).replaceFirst("^/+", "");
+	}
+
+	private static String withTrailingSlash(String path) {
+		return path.endsWith("/") ? path : path + "/";
+	}
+
+	private static String stripTrailingSlash(String path) {
+		while (path.length() > 1 && path.endsWith("/")) {
+			path = path.substring(0, path.length() - 1);
+		}
+		return path;
 	}
 
 	private void cacheObject(VirtualFile f) throws IOException, PermissionDeniedException {

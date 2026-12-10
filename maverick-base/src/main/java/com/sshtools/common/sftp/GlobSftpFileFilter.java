@@ -31,11 +31,25 @@ public class GlobSftpFileFilter implements SftpFileFilter {
 	PathMatcher matcher;
 	
 	public GlobSftpFileFilter(String filter) {
+		if (filter == null || filter.isEmpty()
+				|| filter.length() > SftpLimits.MAX_FILTER_PATTERN_LENGTH
+				|| filter.indexOf('{') >= 0 || filter.indexOf('}') >= 0) {
+			throw new IllegalArgumentException("Glob filter is outside the supported range");
+		}
+		int stars = 0;
+		for (int idx = 0; idx < filter.length(); idx++) {
+			if (filter.charAt(idx) == '*' && ++stars > 1) {
+				throw new IllegalArgumentException("Glob contains potentially ambiguous repetition");
+			}
+		}
 		matcher = FileSystems.getDefault().getPathMatcher("glob:" + filter);
 	}
 
 	@Override
 	public boolean matches(String name) {
+		if (name == null || name.length() > SftpLimits.MAX_FILTER_NAME_LENGTH) {
+			return false;
+		}
 		return matcher.matches(Paths.get(name));
 	}
 

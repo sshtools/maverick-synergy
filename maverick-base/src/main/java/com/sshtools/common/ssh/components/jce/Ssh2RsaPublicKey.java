@@ -206,11 +206,13 @@ public class Ssh2RsaPublicKey implements SshRsaPublicKey {
 			try {
 
 				long count = bar.readInt();
-				if (count > 0 && count < 100) {
+				if (count > 0 && count <= 64 && count + 8 <= signature.length) {
 					bar.reset();
-					byte[] sig = bar.readBinaryString();
-					signatureAlgorithm = new String(sig);
+					signatureAlgorithm = bar.readString();
 					signature = bar.readBinaryString();
+					if (bar.available() != 0) {
+						throw new SignatureException("Trailing data in RSA signature");
+					}
 				}
 			} finally {
 				bar.close();
@@ -252,12 +254,14 @@ public class Ssh2RsaPublicKey implements SshRsaPublicKey {
 					: Signature.getInstance(JCEAlgorithms.JCE_SHA512WithRSA,
 								JCEProvider.getProviderForAlgorithm(JCEAlgorithms.JCE_SHA512WithRSA));
 			break;
-		default:
+		case "ssh-rsa":
 			s = JCEProvider.getProviderForAlgorithm(JCEAlgorithms.JCE_SHA1WithRSA) == null ? 
 					  Signature.getInstance(JCEAlgorithms.JCE_SHA1WithRSA)
 					: Signature.getInstance(JCEAlgorithms.JCE_SHA1WithRSA,
 								JCEProvider.getProviderForAlgorithm(JCEAlgorithms.JCE_SHA1WithRSA));
 			break;
+		default:
+			throw new SignatureException("Unsupported RSA signature algorithm: " + signatureAlgorithm);
 		}
 		
 		s.initVerify(pubKey);

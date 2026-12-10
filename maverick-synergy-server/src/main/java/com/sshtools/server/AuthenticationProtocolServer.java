@@ -39,6 +39,7 @@ import com.sshtools.common.auth.RequiredAuthenticationStrategy;
 import com.sshtools.common.events.Event;
 import com.sshtools.common.events.EventCodes;
 import com.sshtools.common.events.EventServiceImplementation;
+import com.sshtools.common.auth.UsernamePolicy;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.permissions.IPPolicy;
 import com.sshtools.common.policy.AuthenticationPolicy;
@@ -231,6 +232,10 @@ public class AuthenticationProtocolServer extends ExecutorOperationSupport<SshCo
 			String requestedUsername = bar.readString();
 			String requestedService = bar.readString();
 			validateAuthenticationField("username", requestedUsername, 1024);
+			if (!UsernamePolicy.isValid(requestedUsername)) {
+				transport.disconnect(TransportProtocol.ILLEGAL_USER_NAME, "Invalid username");
+				return;
+			}
 			validateAuthenticationField("service", requestedService, 256);
 			if (authenticationService != null && !Objects.equals(authenticationService, requestedService)) {
 				transport.disconnect(TransportProtocol.PROTOCOL_ERROR,

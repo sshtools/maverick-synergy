@@ -25,8 +25,11 @@ package com.sshtools.server.vsession.commands.admin;
 import java.io.IOException;
 
 import com.sshtools.common.permissions.PermissionDeniedException;
+import com.sshtools.common.shell.ShellPolicy;
+import com.sshtools.common.shell.ShellPolicy.ShellPermission;
 import com.sshtools.common.ssh.SshConnection;
 import com.sshtools.server.vsession.ShellCommand;
+import com.sshtools.server.vsession.TerminalSafety;
 import com.sshtools.server.vsession.VirtualConsole;
 
 public class Connections extends ShellCommand {
@@ -37,10 +40,20 @@ public class Connections extends ShellCommand {
 
 	public void run(String[] args, VirtualConsole process)
 			throws IOException, PermissionDeniedException {
-
+		SshConnection current = process.getConnection();
+		if (!current.isAuthenticated()
+				|| !process.getContext().getPolicy(ShellPolicy.class)
+						.check(current, ShellPermission.ADMINISTRATIVE)) {
+			throw new PermissionDeniedException("Permission denied");
+		}
 		process.println(String.format("%s %16s %s", "UUID", "IP Address", "Username"));
-		for(SshConnection c : process.getConnection().getConnectionManager().getAllConnections()) {
-			process.println(String.format("%s %16s %s", c.getUUID(), c.getRemoteIPAddress(), c.getUsername()));
+		for(SshConnection c : current.getConnectionManager().getAllConnections()) {
+			if (c.isAuthenticated()) {
+				process.println(String.format("%s %16s %s",
+						TerminalSafety.display(c.getUUID()),
+						TerminalSafety.display(c.getRemoteIPAddress(), 64),
+						TerminalSafety.display(c.getUsername(), 64)));
+			}
 		}
 	}
 

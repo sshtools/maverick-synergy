@@ -35,6 +35,7 @@ import com.sshtools.common.files.AbstractFile;
 import com.sshtools.common.shell.ShellPolicy;
 import com.sshtools.server.vsession.Command;
 import com.sshtools.server.vsession.ShellCommand;
+import com.sshtools.server.vsession.ShellCommandFactory;
 import com.sshtools.server.vsession.ShellUtilities;
 import com.sshtools.server.vsession.VirtualConsole;
 
@@ -52,13 +53,29 @@ public class Help<T extends AbstractFile> extends ShellCommand {
 		java.util.Set<String> cmds = console.getShell().getCommandFactory().getSupportedCommands();
 
 		if (args.length == 2 && cmds.contains(args[1])) {
-			console.getContext().getPolicy(ShellPolicy.class).checkPermission(
-					console.getConnection(), ShellPolicy.EXEC, args[1]);
+			if (!console.getContext().getPolicy(ShellPolicy.class).checkCommandPermission(
+					console.getConnection(), args[1])) {
+				throw new IOException("Permission denied. Cannot view " + args[1]);
+			}
+			if (console.getShell().getCommandFactory() instanceof ShellCommandFactory
+					&& !((ShellCommandFactory) console.getShell().getCommandFactory())
+							.isCommandPermitted(args[1], console.getConnection())) {
+				throw new IOException("Permission denied. Cannot view " + args[1]);
+			}
 			try {
-
-				Command cmd = console.getShell().getCommandFactory().createCommand(args[1], console.getConnection());
-
-				console.println(cmd.getUsage());
+				VirtualConsole previous = VirtualConsole.getCurrentConsole();
+				try {
+					VirtualConsole.setCurrentConsole(console);
+					Command cmd = console.getShell().getCommandFactory()
+							.createCommand(args[1], console.getConnection());
+					console.println(cmd.getUsage());
+				} finally {
+					if (previous == null) {
+						VirtualConsole.clearCurrentConsole();
+					} else {
+						VirtualConsole.setCurrentConsole(previous);
+					}
+				}
 			} catch (Exception e) {
 				IOException ioe = new IOException();
 				ioe.initCause(e);
@@ -75,9 +92,22 @@ public class Help<T extends AbstractFile> extends ShellCommand {
 				try {
 					String cmdName = (String) it.next();
 
-					if (console.getContext().getPolicy(ShellPolicy.class).checkPermission(
-							console.getConnection(), ShellPolicy.EXEC,  cmdName)) {
-						cmd = console.getShell().getCommandFactory().createCommand(cmdName, console.getConnection());
+					if (console.getContext().getPolicy(ShellPolicy.class).checkCommandPermission(
+							console.getConnection(), cmdName)
+							&& (!(console.getShell().getCommandFactory() instanceof ShellCommandFactory)
+									|| ((ShellCommandFactory) console.getShell().getCommandFactory())
+											.isCommandPermitted(cmdName, console.getConnection()))) {
+						VirtualConsole previous = VirtualConsole.getCurrentConsole();
+						try {
+							VirtualConsole.setCurrentConsole(console);
+							cmd = console.getShell().getCommandFactory().createCommand(cmdName, console.getConnection());
+						} finally {
+							if (previous == null) {
+								VirtualConsole.clearCurrentConsole();
+							} else {
+								VirtualConsole.setCurrentConsole(previous);
+							}
+						}
 
 						if(!cmd.isHidden()) {
 							if (!subsystems.containsKey(cmd.getSubsystem())) {

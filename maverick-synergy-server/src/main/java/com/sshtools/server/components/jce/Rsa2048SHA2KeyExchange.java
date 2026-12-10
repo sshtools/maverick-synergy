@@ -38,7 +38,6 @@ import com.sshtools.common.ssh.components.Digest;
 import com.sshtools.common.ssh.components.SshKeyPair;
 import com.sshtools.common.ssh.components.SshPrivateKey;
 import com.sshtools.common.ssh.components.SshPublicKey;
-import com.sshtools.common.ssh.components.jce.JCEComponentManager;
 import com.sshtools.common.ssh.components.jce.JCEProvider;
 import com.sshtools.common.sshd.SshMessage;
 import com.sshtools.common.util.ByteArrayReader;
@@ -81,6 +80,8 @@ public class Rsa2048SHA2KeyExchange extends SshKeyExchangeServer implements Abst
 	final static int SSH_MSG_KEXRSA_SECRET = 31;
 	final static int SSH_MSG_KEXRSA_DONE = 32;
 
+	private static final RsaTransientKeyCache TRANSIENT_KEYS = new RsaTransientKeyCache(2048);
+
 	Cipher cipher;
 	SshKeyPair transientKey;
 	byte[] encryptedSecret;
@@ -111,7 +112,7 @@ public class Rsa2048SHA2KeyExchange extends SshKeyExchangeServer implements Abst
 	}
 
 	void initCrypto() throws SshException, NoSuchAlgorithmException, NoSuchPaddingException {
-		transientKey = JCEComponentManager.getInstance().generateRsaKeyPair(2048, 2);
+		transientKey = TRANSIENT_KEYS.acquire();
 		cipher = Cipher.getInstance(JCEProvider.getRSAOAEPSHA256AlgorithmName());
 	}
 

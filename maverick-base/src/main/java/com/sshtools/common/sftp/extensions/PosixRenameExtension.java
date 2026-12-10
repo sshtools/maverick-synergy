@@ -27,6 +27,7 @@ import java.io.IOException;
 
 import com.sshtools.common.permissions.PermissionDeniedException;
 import com.sshtools.common.sftp.AbstractFileSystem;
+import com.sshtools.common.sftp.SftpStatusEventException;
 import com.sshtools.common.sftp.SftpSubsystem;
 import com.sshtools.common.util.ByteArrayReader;
 
@@ -48,10 +49,12 @@ public class PosixRenameExtension extends AbstractSftpExtension {
 			AbstractFileSystem fs = sftp.getFileSystem();
 			try {
 				fs.getFileAttributes(newpath);
+				sftp.authorizeSftpRemove(newpath);
 				fs.removeFile(newpath);
 			} catch (FileNotFoundException e) {
 			}
 			
+			sftp.authorizeSftpRename(oldpath, newpath);
 			sftp.getFileSystem().renameFile(oldpath, newpath);
 			
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_OK, "Rename completed.");
@@ -59,6 +62,8 @@ public class PosixRenameExtension extends AbstractSftpExtension {
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_FAILURE, e.getMessage());
 		} catch (PermissionDeniedException e) {
 			sftp.sendStatusMessage(requestId, SftpSubsystem.STATUS_FX_PERMISSION_DENIED, e.getMessage());
+		} catch (SftpStatusEventException e) {
+			sftp.sendStatusMessage(requestId, e.getStatus(), e.getMessage());
 		}
 	}
 

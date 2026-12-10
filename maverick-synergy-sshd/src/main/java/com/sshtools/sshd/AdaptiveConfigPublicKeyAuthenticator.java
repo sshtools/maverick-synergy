@@ -23,6 +23,7 @@ package com.sshtools.sshd;
  */
 
 import com.sshtools.common.auth.AbstractPublicKeyAuthenticationProvider;
+import com.sshtools.common.auth.UsernamePolicy;
 import com.sshtools.common.config.AdaptiveConfiguration;
 import com.sshtools.common.publickey.authorized.AuthorizedKeyFile;
 import com.sshtools.common.ssh.SshConnection;
@@ -66,12 +67,16 @@ public final class AdaptiveConfigPublicKeyAuthenticator extends AbstractPublicKe
 
         String template = config.getProperty(AdaptiveConfiguration.AUTHORIZED_KEYS_FILE,
                 DEFAULT_AUTHORIZED_KEYS, con.getRemoteIPAddress());
-        String resolved = template.replace("%USERNAME%", con.getUsername());
+        String username = UsernamePolicy.requireValid(con.getUsername());
+        String resolved = template.replace("%USERNAME%", username);
+        Path home = UserHomeResolver.resolve(con);
 
-        Path path = Paths.get(resolved);
+        Path path = Paths.get(resolved).normalize();
         if (!path.isAbsolute()) {
-            // Resolve relative to the user's UNIX home directory.
-            path = Paths.get("/home", con.getUsername()).resolve(resolved);
+            path = home.resolve(path).normalize();
+            if (!path.startsWith(home)) {
+                throw new IOException("AuthorizedKeysFile escapes the user's home directory");
+            }
         }
 
         if (!Files.isReadable(path)) {

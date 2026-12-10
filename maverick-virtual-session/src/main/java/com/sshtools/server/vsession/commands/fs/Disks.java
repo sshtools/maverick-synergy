@@ -22,52 +22,31 @@ package com.sshtools.server.vsession.commands.fs;
  * #L%
  */
 
-import java.io.File;
 import java.io.IOException;
+import java.util.List;
 
-import com.sshtools.server.vsession.CliHelper;
+import com.sshtools.common.files.VirtualMountProvider;
+import com.sshtools.common.permissions.PermissionDeniedException;
 import com.sshtools.server.vsession.ShellCommand;
-import com.sshtools.server.vsession.UsageHelper;
+import com.sshtools.server.vsession.TerminalSafety;
 import com.sshtools.server.vsession.VirtualConsole;
 
 public class Disks extends ShellCommand {
 	public Disks() {
-		super("disks", SUBSYSTEM_FILESYSTEM, UsageHelper.build("disks [options] <path>", 
-				"-m               Display size in megabytes",
-				"-k               Display size in kilobytes",
-				"-g               Display size in gigabytes",
-				"-b               Display size in bytes"),
-				"List local root file systems or displays information about local disk drives");
-
+		super("disks", SUBSYSTEM_FILESYSTEM, "disks [mount ...]", "List virtual file-system mounts");
 	}
 
-	public void run(String[] args, VirtualConsole process) throws IOException {
-
-		if (args.length == 1) {
-			for (File file : File.listRoots()) {
-				process.println(file.getAbsolutePath());
-			}
-		} else {
-			for (int i = 1; i < args.length; i++) {
-				File f = new File(args[i]);
-				process.println(f.getAbsolutePath());
-				process.println("    Total: " + format(args, f.getTotalSpace()));
-				process.println("    Usable: " + format(args, f.getUsableSpace()));
-				process.println("    Free: " + format(args, f.getFreeSpace()));
-			}
+	public void run(String[] args, VirtualConsole process) throws IOException, PermissionDeniedException {
+		if (!(process.getFileFactory() instanceof VirtualMountProvider)) {
+			throw new PermissionDeniedException("Disk information is unavailable for this file system");
 		}
-
-	}
-
-	static String format(String[] args, long value) {
-		if (CliHelper.hasShortOption(args, 'm')) {
-			return (value / 1024 / 1024) + " MB";
-		} else if (CliHelper.hasShortOption(args, 'k')) {
-			return (value / 1024) + " KB";
-		} else if (CliHelper.hasShortOption(args, 'b')) {
-			return value + " Bytes";
-		} else {
-			return (value / 1024 / 1024 / 1024) + " GB";
+		List<String> mounts = ((VirtualMountProvider) process.getFileFactory()).getVirtualMountPaths();
+		for (int i = args.length == 1 ? 0 : 1; i < (args.length == 1 ? mounts.size() : args.length); i++) {
+			String requested = args.length == 1 ? mounts.get(i) : args[i];
+			if (!mounts.contains(requested)) {
+				throw new PermissionDeniedException("Not a virtual mount: " + TerminalSafety.display(requested, 64));
+			}
+			process.println(TerminalSafety.display(requested, 512));
 		}
 	}
 }

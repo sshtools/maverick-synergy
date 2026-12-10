@@ -194,7 +194,8 @@ public abstract  class AbstractSessionChannel extends ChannelNG<SshClientContext
 			request.writeInt(width);
 			request.writeInt(height);
 			if (modes == null) {
-				request.writeInt(0);
+				request.writeBinaryString(new byte[] {
+						(byte) TerminalModes.TTY_OP_END });
 			} else {
 				request.writeBinaryString(modes.toByteArray());
 			}

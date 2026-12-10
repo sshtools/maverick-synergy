@@ -655,7 +655,7 @@ public abstract class TransportProtocol<T extends SshContext>
 
 					if(decryption!=null && decryption instanceof ChaCha20Poly1305) {
 						hasMessage = decodeChaCha20Poly1305Format(applicationData);
-					} else if(incomingMac!=null && incomingMac.isETM()) {
+					} else if(usesIntegrityFirstPacketFormat(decryption, incomingMac)) {
 						hasMessage = decodeETMPacketFormat(applicationData);
 					} else {
 						hasMessage = decodeOriginalPacketFormat(applicationData);
@@ -1213,7 +1213,7 @@ public abstract class TransportProtocol<T extends SshContext>
 						
 						if(encryption!=null && encryption instanceof ChaCha20Poly1305) {
 							encodeChaCha20Poly1305FormatPacket(outgoingMessage);
-						} else if(outgoingMac!=null && outgoingMac.isETM()) {
+						} else if(usesIntegrityFirstPacketFormat(encryption, outgoingMac)) {
 							encodeETMFormatPacket(outgoingMessage);
 						} else {
 							encodeOriginalFormatPacket(outgoingMessage);
@@ -2294,6 +2294,12 @@ public abstract class TransportProtocol<T extends SshContext>
 				&& (mac == null || !mac.isETM())) {
 			throw new IOException("CBC ciphers require an encrypt-then-MAC algorithm");
 		}
+	}
+
+	static boolean usesIntegrityFirstPacketFormat(SshCipher cipher, SshHmac mac) {
+		return !(cipher instanceof ChaCha20Poly1305)
+				&& mac != null
+				&& mac.isETM();
 	}
 
 	private static boolean isCbcCipher(SshCipher cipher) {

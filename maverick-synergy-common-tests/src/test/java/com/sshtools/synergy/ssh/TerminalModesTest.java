@@ -42,6 +42,7 @@ package com.sshtools.synergy.ssh;
  * #L%
  */
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -211,7 +212,14 @@ public class TerminalModesTest {
                 .withMode(Mode.ECHO, true)
                 .build()
                 .toByteArray();
-        assertTrue(bytes.length > 0);
+        assertEquals(6, bytes.length);
+        assertEquals(0, bytes[bytes.length - 1]);
+    }
+
+    @Test
+    void toByteArray_emptyModes_containsOnlyEndMarker() {
+        assertArrayEquals(new byte[] { 0 },
+                TerminalModesBuilder.create().build().toByteArray());
     }
 
     // ------------------------------------------------------------------

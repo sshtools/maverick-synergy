@@ -1,6 +1,7 @@
 Maverick Synergy 3.2.2 - TBC
 
 Bug Fixes
+  o PTY terminal-mode strings now always end with TTY_OP_END (0), including the no-explicit-modes case, restoring strict RFC 4254 compatibility.
   o Bounded and synchronized adaptive configuration caching, with stable typed keys and atomic invalidation after configuration changes. Client identification is now separated from host/address policy matching and cannot select security-sensitive algorithm or configuration lists.
   o Hardened certificate authentication to require a valid, trusted user certificate, a matching non-empty principal, source-address validation, and supported critical options. Certificate signer-key recursion and trailing data are bounded, DSA public-key parameters are validated before JCE allocation, and certificate parsing rejects invalid or nested data.
   o Private and host keys are now created through owner-only temporary files and atomically replaced with restrictive permissions. OpenSSH PEM encryption uses salted, iterative PBKDF2 PKCS#8 output, including verified Ed25519 encrypted and unencrypted round trips.

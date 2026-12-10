@@ -59,6 +59,8 @@ import com.sshtools.common.util.Utils;
  * @author Lee David Painter
  */
 public final class TerminalModes {
+
+	public static final int TTY_OP_END = 0;
 	
 	/**
 	 * Enumeration of supported modes.
@@ -917,6 +919,7 @@ public final class TerminalModes {
 				throw new UncheckedIOException(e);
 			}
     	});
+		writer.write(TTY_OP_END);
     }
 
 

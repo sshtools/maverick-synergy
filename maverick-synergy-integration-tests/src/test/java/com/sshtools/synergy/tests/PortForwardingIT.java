@@ -98,6 +98,7 @@ class PortForwardingIT extends AbstractSshIntegrationTest {
     void startEchoServer() throws IOException {
         echoRunning = new AtomicBoolean(true);
         echoServerSocket = new ServerSocket(0);   // OS picks port
+        SERVER.allowForwardingTo("127.0.0.1", echoServerSocket.getLocalPort());
         echoExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "echo-server");
             t.setDaemon(true);
@@ -138,6 +139,7 @@ class PortForwardingIT extends AbstractSshIntegrationTest {
         echoRunning.set(false);
         echoExecutor.shutdownNow();
         if (echoServerSocket != null && !echoServerSocket.isClosed()) {
+            SERVER.revokeForwardingTo("127.0.0.1", echoServerSocket.getLocalPort());
             echoServerSocket.close();
         }
     }
@@ -224,44 +226,48 @@ class PortForwardingIT extends AbstractSshIntegrationTest {
 
         try (ServerSocket frameEchoServer = new ServerSocket(0)) {
             int echoPort = frameEchoServer.getLocalPort();
+            SERVER.allowForwardingTo("127.0.0.1", echoPort);
+            try {
+                // One-shot frame echo: reads a 4-byte length, then that many bytes, writes them back.
+                Thread echoThread = new Thread(() -> {
+                    try (Socket client = frameEchoServer.accept()) {
+                        DataInputStream din = new DataInputStream(client.getInputStream());
+                        DataOutputStream dout = new DataOutputStream(client.getOutputStream());
+                        int len = din.readInt();
+                        byte[] buf = new byte[len];
+                        din.readFully(buf);
+                        dout.writeInt(len);
+                        dout.write(buf);
+                        dout.flush();
+                    } catch (IOException e) { /* server side closed */ }
+                }, "frame-echo");
+                echoThread.setDaemon(true);
+                echoThread.start();
 
-            // One-shot frame echo: reads a 4-byte length, then that many bytes, writes them back.
-            Thread echoThread = new Thread(() -> {
-                try (Socket client = frameEchoServer.accept()) {
-                    DataInputStream  din  = new DataInputStream(client.getInputStream());
-                    DataOutputStream dout = new DataOutputStream(client.getOutputStream());
-                    int len = din.readInt();
-                    byte[] buf = new byte[len];
-                    din.readFully(buf);
-                    dout.writeInt(len);
-                    dout.write(buf);
-                    dout.flush();
-                } catch (IOException e) { /* server side closed */ }
-            }, "frame-echo");
-            echoThread.setDaemon(true);
-            echoThread.start();
+                try (SshClient ssh = connectWithForwarding()) {
+                    int localPort = ssh.startLocalForwarding("127.0.0.1", 0, "127.0.0.1", echoPort);
+                    assertTrue(localPort > 0, "local forwarding port must be positive");
 
-            try (SshClient ssh = connectWithForwarding()) {
-                int localPort = ssh.startLocalForwarding("127.0.0.1", 0, "127.0.0.1", echoPort);
-                assertTrue(localPort > 0, "local forwarding port must be positive");
+                    byte[] received;
+                    try (Socket tunnel = new Socket("127.0.0.1", localPort)) {
+                        tunnel.setSoTimeout(10_000);
+                        DataOutputStream out = new DataOutputStream(tunnel.getOutputStream());
+                        DataInputStream in = new DataInputStream(tunnel.getInputStream());
 
-                byte[] received;
-                try (Socket tunnel = new Socket("127.0.0.1", localPort)) {
-                    tunnel.setSoTimeout(10_000);
-                    DataOutputStream out = new DataOutputStream(tunnel.getOutputStream());
-                    DataInputStream  in  = new DataInputStream(tunnel.getInputStream());
+                        out.writeInt(payload.length);
+                        out.write(payload);
+                        out.flush();
 
-                    out.writeInt(payload.length);
-                    out.write(payload);
-                    out.flush();
+                        int returnedLen = in.readInt();
+                        received = new byte[returnedLen];
+                        in.readFully(received);
+                    }
 
-                    int returnedLen = in.readInt();
-                    received = new byte[returnedLen];
-                    in.readFully(received);
+                    ssh.stopLocalForwarding("127.0.0.1", localPort);
+                    assertArrayEquals(payload, received, "16 KB payload must round-trip without corruption");
                 }
-
-                ssh.stopLocalForwarding("127.0.0.1", localPort);
-                assertArrayEquals(payload, received, "16 KB payload must round-trip without corruption");
+            } finally {
+                SERVER.revokeForwardingTo("127.0.0.1", echoPort);
             }
         }
     }

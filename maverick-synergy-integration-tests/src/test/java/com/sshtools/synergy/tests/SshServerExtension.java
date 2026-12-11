@@ -133,6 +133,16 @@ public class SshServerExtension implements BeforeAllCallback, AfterAllCallback {
         return tempDir;
     }
 
+    public void allowForwardingTo(String host, int port) {
+        server.getForwardingPolicy()
+            .allowForwarding()
+            .grantForwarding(host + ":" + port);
+    }
+
+    public void revokeForwardingTo(String host, int port) {
+        server.getForwardingPolicy().revokeForwarding(host + ":" + port);
+    }
+
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------

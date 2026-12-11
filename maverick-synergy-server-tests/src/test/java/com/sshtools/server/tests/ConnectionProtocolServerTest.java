@@ -26,6 +26,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+
 import org.junit.jupiter.api.Test;
 
 import com.sshtools.server.ConnectionProtocolServer;
@@ -38,7 +40,7 @@ class ConnectionProtocolServerTest {
 
 	@Test
 	@SuppressWarnings("unchecked")
-	void onStopClosesConnectionOwnedForwardingListeners() {
+	void onStopClosesConnectionOwnedForwardingListeners() throws IOException {
 		TransportProtocolServer transport = mock(TransportProtocolServer.class);
 		SshServerContext context = mock(SshServerContext.class);
 		Connection<SshServerContext> connection = mock(Connection.class);
@@ -50,9 +52,10 @@ class ConnectionProtocolServerTest {
 		when(transport.getContext()).thenReturn(context);
 		when(context.getForwardingManager()).thenReturn(forwardingManager);
 
-		new TestConnectionProtocolServer(transport).stopProtocol();
+		TestConnectionProtocolServer protocol = new TestConnectionProtocolServer(transport);
+		protocol.stopProtocol();
 
-		verify(forwardingManager).closeAllLocal(connection);
+		verify(forwardingManager).closeAllRemote(protocol);
 	}
 
 	private static class TestConnectionProtocolServer extends ConnectionProtocolServer {

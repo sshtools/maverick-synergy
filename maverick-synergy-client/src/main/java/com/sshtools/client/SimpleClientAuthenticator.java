@@ -98,4 +98,12 @@ public abstract class SimpleClientAuthenticator extends AbstractRequestFuture im
 		}
 		done(false);
 	}
+
+	@Override
+	public synchronized void reset() {
+		resetFuture();
+		moreAuthenticationsRequired = false;
+		authenticationMethods = null;
+		cancelled = false;
+	}
 }

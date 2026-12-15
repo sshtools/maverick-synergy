@@ -1056,32 +1056,16 @@ public class SshClient implements Closeable {
 		if(Log.isDebugEnabled()) {
 			Log.debug("Authenticating with {}", authenticator.getName());
 		}
-		
-		Thread thisThread = Thread.currentThread();
-		EventListener lstnr = new EventListener() {
-			@Override
-			public void processEvent(Event evt) {
-				if(evt.getId() == EventCodes.EVENT_DISCONNECTED) {
-					thisThread.interrupt();
-				}
-			}
-		};
-		try {
-			con.addEventListener(lstnr);
-			sshContext.getAuthenticationClient().addAuthentication(authenticator);
-			authenticator.waitFor(timeout);
-			if(Log.isDebugEnabled()) {
-				Log.debug("Authentication {}", authenticator.isCancelled() ? "was cancelled" : authenticator.isSuccess() ? "succeeded" : "failed");
-			}
-			if(authenticator.isCancelled())
-				throw new SshException("Authentication cancelled.", SshException.CANCELLED_CONNECTION);
-			return authenticator.isDone() && authenticator.isSuccess();
+		sshContext.getAuthenticationClient().addAuthentication(authenticator);
+		authenticator.waitFor(timeout);
+		if(Log.isDebugEnabled()) {
+			Log.debug("Authentication {}", authenticator.isCancelled() ? "was cancelled" : authenticator.isSuccess() ? "succeeded" : "failed");
 		}
-		finally {
-			con.removeEventListener(lstnr);
-		}
+		if(authenticator.isCancelled())
+			throw new SshException("Authentication cancelled.", SshException.CANCELLED_CONNECTION);
+		return authenticator.isDone() && authenticator.isSuccess();
 	}
-	
+
 	public boolean isAuthenticated() {
 		return !con.getDisconnectFuture().isDone() 
 				&&  con.getAuthenticatedFuture().isDone() 

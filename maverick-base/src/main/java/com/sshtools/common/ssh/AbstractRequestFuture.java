@@ -92,11 +92,6 @@ public abstract class AbstractRequestFuture implements RequestFuture {
 		
 	}
 
-	protected synchronized void resetFuture() {
-		this.done = false;
-		this.success = false;
-	}
-
 	@Override
 	public void removeFutureListener(RequestFutureListener listener) {
 		listeners.remove(listener);

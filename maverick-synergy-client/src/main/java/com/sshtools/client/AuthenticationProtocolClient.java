@@ -301,38 +301,19 @@ public class AuthenticationProtocolClient implements Service {
 			throw new IllegalStateException("Authentication in progress!");
 		}
 
-		while(!authenticators.isEmpty()) {
-			ClientAuthenticator authenticator = authenticators.removeFirst();
-			currentAuthenticator = authenticator;
+		if(!authenticators.isEmpty()) {
+			
+			currentAuthenticator = authenticators.removeFirst();
 			phase = Phase.WAIT_METHOD_RESPONSE;
 			
 			if(Log.isDebugEnabled()) {
-				Log.debug("Starting {} authentication", authenticator.getName());
+				Log.debug("Starting {} authentication", currentAuthenticator.getName());
 			}
 			attempts++;
 
-			try {
-				authenticator.authenticate(transport, username);
-			} catch (IOException | SshException | RuntimeException e) {
-				if(currentAuthenticator == authenticator) {
-					currentAuthenticator = null;
-					phase = Phase.IDLE;
-				}
-				throw e;
-			}
-
-			if(!authenticator.isDone()) {
-				return true;
-			}
-
-			// Some authenticators can complete without sending a request, for
-			// example a public-key authenticator with no credentials. Do not leave
-			// the completed authenticator as the active attempt.
-			if(currentAuthenticator == authenticator) {
-				currentAuthenticator = null;
-				phase = Phase.IDLE;
-			}
-		}
+			currentAuthenticator.authenticate(transport, username);
+			return true;
+		} 
 		
 		return false;
 	}

@@ -107,17 +107,6 @@ public class PasswordAuthenticatorTest {
     }
 
     @Test
-    public void completedAuthenticator_canBeResetForRetry() {
-        PasswordAuthenticator auth = PasswordAuthenticator.forPassword("pass");
-        auth.failure();
-
-        assertEquals(true, auth.isDone());
-        auth.reset();
-        assertEquals(false, auth.isDone());
-        assertEquals(false, auth.isSuccess());
-    }
-
-    @Test
     public void of_notNull() {
         PasswordAuthenticator auth = PasswordAuthenticator.of(() -> "pw");
         assertNotNull(auth);

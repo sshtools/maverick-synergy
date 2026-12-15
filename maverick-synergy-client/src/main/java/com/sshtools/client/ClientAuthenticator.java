@@ -73,13 +73,6 @@ public interface ClientAuthenticator extends RequestFuture {
 	
 	void cancel();
 
-	/**
-	 * Reset a completed authenticator before a new attempt. Implementations that
-	 * do not support reuse may leave this method unchanged.
-	 */
-	default void reset() {
-	}
-
 	String[] getAuthenticationMethods();
 
 	void success(boolean moreAuthenticationsRequired, String[] authenticationMethods);

@@ -146,7 +146,7 @@ public abstract class PublicKeyAuthenticator extends SimpleClientAuthenticator i
 
 	}
 
-	protected void onStartAuthentication(Connection<SshClientContext> con) {
+	protected void onStartAuthentication(Connection<SshClientContext> con)  throws IOException, SshException {
 		
 	}
 	

@@ -10,12 +10,12 @@ package com.sshtools.client;
  * it under the terms of the GNU Lesser General Public License as
  * published by the Free Software Foundation, either version 3 of the
  * License, or (at your option) any later version.
- * 
+ *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Lesser Public License for more details.
- * 
+ *
  * You should have received a copy of the GNU General Lesser Public
  * License along with this program.  If not, see
  * <http://www.gnu.org/licenses/lgpl-3.0.html>.
@@ -24,14 +24,14 @@ package com.sshtools.client;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.stream.Collectors;
 
 import com.sshtools.common.events.Event;
 import com.sshtools.common.events.EventCodes;
@@ -49,36 +49,37 @@ import com.sshtools.synergy.ssh.TransportProtocol;
 /**
  * Implements the client side of the SSH authentication protocol.
  */
-public class AuthenticationProtocolClient implements Service {
+public abstract class AuthenticationProtocolClient implements Service {
 
+	protected enum Phase { IDLE, WAIT_METHOD_RESPONSE, COMPLETE }
+	
 	public final static int SSH_MSG_USERAUTH_REQUEST = 50;
 	public final static int SSH_MSG_USERAUTH_FAILURE = 51;
 	public final static int SSH_MSG_USERAUTH_SUCCESS = 52;
 	public final static int SSH_MSG_USERAUTH_BANNER = 53;
 
-	int authIndex = 0;
-	TransportProtocolClient transport;
-	SshClientContext context;
-	String username;
-	LinkedList<ClientAuthenticator> authenticators = new LinkedList<>();
-	ClientAuthenticator currentAuthenticator;
-	Set<String> supportedAuths = null;
-	boolean authenticated = false;
-	private enum Phase { IDLE, WAIT_METHOD_RESPONSE, COMPLETE }
-	private Phase phase = Phase.IDLE;
-	int attempts;
-	NoneAuthenticator noneAuthenticator = new NoneAuthenticator();
-	Date authenticationStarted = new Date();
-	List<String> completedAuthentications = new ArrayList<String>();
+	protected final TransportProtocolClient transport;
+	protected final NoneAuthenticator noneAuthenticator = new NoneAuthenticator();
+	protected final SshClientContext context;
+	protected final String username;
 	
-	public AuthenticationProtocolClient(TransportProtocolClient transport,
+	protected Set<String> supportedAuths = Collections.emptySet();
+	protected Phase phase = Phase.IDLE;
+	protected ClientAuthenticator currentAuthenticator;
+	
+	private int attempts;
+	private final Date authenticationStarted = new Date();
+	private final List<String> completedAuthentications = new ArrayList<>();
+
+	protected AuthenticationProtocolClient(TransportProtocolClient transport,
 			SshClientContext context, String username) {
 		this.transport = transport;
 		this.context = context;
 		this.username = username;
 		transport.getConnection().setUsername(username);
-		
+
 		transport.addTask(ExecutorOperationSupport.EVENTS, new ConnectionTaskWrapper(transport.getConnection(), new Runnable() {
+			@Override
 			public void run() {
 				for (ClientStateListener stateListener : context.getStateListeners()) {
 					stateListener.authenticationStarted(AuthenticationProtocolClient.this, transport.getConnection());
@@ -91,20 +92,8 @@ public class AuthenticationProtocolClient implements Service {
 			public void processEvent(Event evt) {
 				switch(evt.getId()) {
 				case EventCodes.EVENT_DISCONNECTED:
-					
-					synchronized (AuthenticationProtocolClient.this) {
-						if(Objects.nonNull(currentAuthenticator)) {
-							if(!currentAuthenticator.isDone()) {
-								currentAuthenticator.failure();
-							}
-							currentAuthenticator = null;
-						}
-						authenticators.clear();
-					}
-					
-					if(!transport.getConnection().getAuthenticatedFuture().isDone()) {
-						transport.getConnection().getAuthenticatedFuture().done(false);
-					}
+
+					onDisconnect(transport);
 					break;
 				default:
 					break;
@@ -114,24 +103,24 @@ public class AuthenticationProtocolClient implements Service {
 	}
 
 	@Override
-	public boolean processMessage(byte[] msg) throws IOException, SshException {
+	public final boolean processMessage(byte[] msg) throws IOException, SshException {
 
 		ByteArrayReader bar = new ByteArrayReader(msg);
-		
+
 		try {
-	
+
 			/**
-			 * Try the authenticator first. It may want to handle 
+			 * Try the authenticator first. It may want to handle
 			 */
 			if (currentAuthenticator != null) {
 				if(currentAuthenticator.processMessage(bar)) {
 					return true;
 				}
 				bar.reset();
-			} 
-			
+			}
+
 			bar.skip(1);
-			
+
 			switch (msg[0]) {
 			case SSH_MSG_USERAUTH_SUCCESS:
 				if (phase != Phase.WAIT_METHOD_RESPONSE || currentAuthenticator == null) {
@@ -140,7 +129,6 @@ public class AuthenticationProtocolClient implements Service {
 				}
 				phase = Phase.COMPLETE;
 
-				authenticated = true;
 				if(Log.isDebugEnabled()) {
 					Log.debug("SSH_MSG_USERAUTH_SUCCESS received");
 				}
@@ -155,19 +143,19 @@ public class AuthenticationProtocolClient implements Service {
 				stop();
 				transport.setActiveService(con);
 				con.start();
-				
+
 
 				synchronized(currentAuthenticator) {
-				
+
 					completedAuthentications.add(currentAuthenticator.getName());
-					
+
 					if(currentAuthenticator.getName().equals("none")) {
 						transport.getConnectFuture().connected(transport, transport.getConnection());
-					} 
-				
+					}
+
 					currentAuthenticator.success();
-	
-	
+
+
 					EventServiceImplementation
 							.getInstance()
 							.fireEvent(
@@ -187,7 +175,7 @@ public class AuthenticationProtocolClient implements Service {
 											.addAttribute(
 													EventCodes.ATTRIBUTE_OPERATION_FINISHED,
 													new Date()));
-				
+
 				}
 				return true;
 			case SSH_MSG_USERAUTH_FAILURE:
@@ -198,45 +186,37 @@ public class AuthenticationProtocolClient implements Service {
 
 				String auths = bar.readString();
 				final boolean partial = bar.readBoolean();
-				
+
 				if(Log.isDebugEnabled()) {
 					Log.debug("SSH_MSG_USERAUTH_FAILURE received auths=" + auths);
 				}
-	
+
 				StringTokenizer t = new StringTokenizer(auths, ",");
-				supportedAuths = new HashSet<String>();
-				
+				supportedAuths = new HashSet<>();
+
 				while(t.hasMoreTokens()) {
 					supportedAuths.add(t.nextToken());
 				}
-				
+
 				synchronized(currentAuthenticator) {
 
 					if(currentAuthenticator.getName().equals("none")) {
 						transport.getConnectFuture().connected(transport, transport.getConnection());
-					} 
-					
+					}
+
 					if(partial) {
 						completedAuthentications.add(currentAuthenticator.getName());
 						currentAuthenticator.success(true, auths.split(","));
 					} else {
 						currentAuthenticator.failure();
 					}
-					
+
 					synchronized (AuthenticationProtocolClient.this) {
 						this.currentAuthenticator = null;
 					}
-					
-					if(!doNextAuthentication()) {
-						transport.addTask(ExecutorOperationSupport.EVENTS, new ConnectionTaskWrapper(transport.getConnection(), new Runnable() {
-							public void run() {
-								for (ClientStateListener stateListener : context.getStateListeners()) {
-									stateListener.authenticate(AuthenticationProtocolClient.this, transport.getConnection(), supportedAuths, partial);
-								}
-							}
-						}));
-					}
-				
+
+					onAuthFailure(partial);
+
 				}
 
 				return true;
@@ -245,20 +225,20 @@ public class AuthenticationProtocolClient implements Service {
 					throw new SshException("SSH_MSG_USERAUTH_BANNER received after authentication",
 							SshException.PROTOCOL_VIOLATION);
 				}
-	
+
 				String banner = bar.readString();
 				if (context.getBannerDisplay() != null) {
 					context.getBannerDisplay().displayBanner(banner);
 				}
-	
+
 				if(Log.isDebugEnabled()) {
 					Log.debug("SSH_MSG_USERAUTH_BANNER received");
 					Log.debug(bar.readString());
 				}
-	
+
 				return true;
 			}
-	
+
 			return false;
 
 		} finally {
@@ -266,144 +246,55 @@ public class AuthenticationProtocolClient implements Service {
 		}
 	}
 
-	public void start() throws SshException {
-
-		if(Log.isDebugEnabled()) {
-			Log.debug("Starting Authentication Protocol");
-		}
-
-		try {
-			/*
-			authenticators.add(noneAuthenticator);
-			if(!context.getAuthenticators().isEmpty()) {
-				authenticators.addAll(context.getAuthenticators());
-			}
-			doNextAuthentication();
-			*/
-			synchronized (this) {
-				addAuthentication(noneAuthenticator, false);
-				if(!context.getAuthenticators().isEmpty()) {
-					for (ClientAuthenticator ca : context.getAuthenticators()) {
-						addAuthentication(ca, false);
-					}
-				}
-			}
-		} catch (IOException e) {
-			Log.error("Faild to send none authentication request", e);
-			transport.disconnected();
-		}
-
-	}
-	
-	public synchronized boolean doNextAuthentication() throws IOException, SshException {
-		if (currentAuthenticator != null) {
-			// should never happen
-			throw new IllegalStateException("Authentication in progress!");
-		}
-
-		if(!authenticators.isEmpty()) {
-			
-			currentAuthenticator = authenticators.removeFirst();
-			phase = Phase.WAIT_METHOD_RESPONSE;
-			
-			if(Log.isDebugEnabled()) {
-				Log.debug("Starting {} authentication", currentAuthenticator.getName());
-			}
-			attempts++;
-
-			currentAuthenticator.authenticate(transport, username);
-			return true;
-		} 
-		
-		return false;
-	}
-
-	public void stop() {
+	@Override
+	public final void stop() {
 		if(Log.isDebugEnabled()) {
 			Log.debug("Stopping Authentication Protocol");
 		}
 	}
 
 	@Override
-	public String getName() {
+	public final String getName() {
 		return "ssh-userauth";
 	}
 
 	@Override
-	public int getIdleTimeoutSeconds() {
+	public final int getIdleTimeoutSeconds() {
 		return transport.getContext().getIdleAuthenticationTimeoutSeconds();
 	}
-	
+
 	@Override
-	public boolean idle() {
+	public final boolean idle() {
 		transport.disconnect(TransportProtocol.BY_APPLICATION, "Idle unauthenticated connection");
 		return true;
 	}
 
-	public synchronized void addAuthentication(Collection<ClientAuthenticator> auths) throws IOException, SshException {	
-		for(ClientAuthenticator auth : auths) {
-			addAuthentication(auth);
-		}
-	}
-	
-	public void addAuthentication(ClientAuthenticator authenticator) throws IOException, SshException {
-		addAuthentication(authenticator, true);
+	/**
+	 * Get the actual supported authentication methods from the server. This is only available 
+	 * after the first authentication attempt has been made and the server has responded with a list of supported methods,
+	 * before that point the list will be empty.
+	 * 
+	 * @return supported authentication methods or empty if not yet known
+	 */
+	public final Set<String> getSupportedAuthentications() {
+		return Collections.unmodifiableSet(supportedAuths);
 	}
 
-	private void addAuthentication(ClientAuthenticator authenticator, boolean checkReady) throws IOException, SshException {
-		
-		if (checkReady) {
-			checkReady();
-		}
-		
-		synchronized(this) {
-			if(Log.isDebugEnabled()) {
-				Log.debug("Adding {} authentication", authenticator.getName());
-			}
-			
-//			boolean start = authenticators.isEmpty();
-			boolean start = currentAuthenticator == null;
-			
-			if(authenticator instanceof PasswordAuthenticator) {
-				if(supportedAuths != null && supportedAuths.contains("keyboard-interactive") &&
-						(!supportedAuths.contains("password") || context.getPreferKeyboardInteractiveOverPassword())) {
-					
-					if(Log.isDebugEnabled()) {
-						Log.debug("We prefer keyboard-interactive over password so injecting keyboard-interactive authenticator");
-					}
+	/**
+	 * Get the actual completed authentication methods.
+	 * 
+	 * @return completed authentication methods
+	 */
+	public final Set<String> getCompletedAuthentications() {
+		return completedAuthentications.stream().collect(Collectors.toSet());
+	}
 
-					authenticators.addLast(new KeyboardInteractiveAuthenticator(
-							new PasswordOverKeyboardInteractiveCallback(
-									((PasswordAuthenticator) authenticator))) {
-						@Override
-						public synchronized void done(boolean success) {
-							if(success || (!success && !supportedAuths.contains("password"))) {
-								((PasswordAuthenticator)authenticator).done(success);
-							}
-							super.done(success);
-						}
-					}); 
-					
-					if(supportedAuths.contains("password")) {
-						authenticators.addLast(authenticator);
-					}
-				}
-				else {
-					authenticators.addLast(authenticator);
-				}
-				
-			} else {
-				authenticators.addLast(authenticator);
-			}
-	
-			if(start) {
-				doNextAuthentication();
-			}
-		}
-		
+	@Override
+	public final String getIdleLog() {
+		return String.format("%d authentication attempts made", attempts);
 	}
 	
-	private void checkReady() throws IOException {
+	protected void checkReady() throws IOException {
 		if(transport.getDisconnectFuture().isDone()) {
 			throw new IOException("SSH client has been disconnected!");
 		}
@@ -421,13 +312,26 @@ public class AuthenticationProtocolClient implements Service {
 		}
 	}
 
-	public Set<String> getSupportedAuthentications() {
-		return supportedAuths;
+	protected final void onDisconnect(TransportProtocolClient transport) {
+		synchronized (AuthenticationProtocolClient.this) {
+			if(Objects.nonNull(currentAuthenticator)) {
+				if(!currentAuthenticator.isDone()) {
+					currentAuthenticator.failure();
+				}
+				currentAuthenticator = null;
+				onClientDisconnect(transport);
+			}
+		}
+
+		if(!transport.getConnection().getAuthenticatedFuture().isDone()) {
+			transport.getConnection().getAuthenticatedFuture().done(false);
+		}
+	}
+	
+	protected void onClientDisconnect(TransportProtocolClient transport) {
 	}
 
-	@Override
-	public String getIdleLog() {
-		return String.format("%d authentication attempts made", attempts);
+	protected void onAuthFailure(final boolean partial) throws IOException, SshException {
 	}
 
 }

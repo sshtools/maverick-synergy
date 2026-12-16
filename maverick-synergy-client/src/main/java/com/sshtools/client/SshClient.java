@@ -25,6 +25,7 @@ package com.sshtools.client;
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.io.UnsupportedEncodingException;
 import java.net.InetAddress;
@@ -43,8 +44,11 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
+import com.sshtools.client.AuthenticationService.AuthenticationResult;
 import com.sshtools.client.PasswordAuthenticator.PasswordPrompt;
 import com.sshtools.client.tasks.CommandTask;
 import com.sshtools.client.tasks.CommandTask.CommandTaskBuilder;
@@ -77,6 +81,7 @@ public class SshClient implements Closeable {
 
 	public static final String GUEST_USERNAME = "guest";
 	public static final long DEFAULT_CONNECT_TIMEOUT = 30000L;
+	public static final long DEFAULT_AUTHENTICATION_TIMEOUT = 60000L;
 
 	@FunctionalInterface
 	public interface OnConfiguration {
@@ -120,12 +125,24 @@ public class SshClient implements Closeable {
 		private Optional<Integer> port  = Optional.empty();
 		private Optional<String> username = Optional.empty();
 		private Optional<Duration> connectTimeout = Optional.empty();
+		private Optional<Duration> authenticationTimeout = Optional.empty();
 		private Set<ClientAuthenticator> authenticators = new LinkedHashSet<>();
+		private Optional<Supplier<Optional<ClientAuthenticator>>> authenticatorSupplier = Optional.empty();
 		private Set<SshKeyPair> identities = new LinkedHashSet<>();
 		private Optional<OnConfiguration> onConfigure = Optional.empty();
 		private Optional<ClientStateListener> stateListener = Optional.empty();
 		private Optional<EventListener> eventListener = Optional.empty();
 		private Set<Permissions> policies = new HashSet<>(); 
+		private boolean forceLegacyAuthenticationClient = false;
+		
+		/**
+		 * Force the use of the legacy {@link LegacyAuthenticationProtocolClient} instead of
+		 * the new {@link AuthenticationService}. 
+		 */
+		public SshClientBuilder forceLegacyAuthenticationClient() {
+			this.forceLegacyAuthenticationClient = true;
+			return this;
+		}
 		
 		/**
 		 * Set a {@link Consumer} that receives a {@link SshClientContext} when the connection
@@ -378,6 +395,23 @@ public class SshClient implements Closeable {
 		}
 		
 		/**
+		 * Add a {@link Supplier} that will be called to provide an {@link Optional}
+		 * {@link ClientAuthenticator} when the client is ready to authenticate. This
+		 * allows for dynamic authentication based on the server's supported
+		 * authentication methods. This will override any built authenticators and will
+		 * be called once per authentication attempt until the client is authenticated
+		 * or disconnected. If the supplier returns an empty optional, then no
+		 * further authentication will be attempted.
+		 * 
+		 * @param supplier supplier that returns an optional authenticator
+		 * @return this for chaining
+		 */
+		public SshClientBuilder withAuthenticatorSupplier(Supplier<Optional<ClientAuthenticator>> supplier) {
+			this.authenticatorSupplier = Optional.of(supplier);
+			return this;
+		}
+		
+		/**
 		 * Add one or more {@link ClientAuthenticator} instances that will be presented
 		 * to the server one at a time. This will be used by convenience methods such
 		 * as {@link #withPassword(String)} and TODO XXXXXXXXX
@@ -448,6 +482,27 @@ public class SshClient implements Closeable {
 		 */
 		public SshClientBuilder withConnectTimeout(Duration connectTimeout) {
 			this.connectTimeout = Optional.of(connectTimeout);
+			return this;
+		}
+		
+		/**
+		 * Set the authentication timeout in milliseconds.
+		 * 
+		 * @param authenticationTimeout authentication timeout
+		 * @return this for chaining
+		 */
+		public SshClientBuilder withAuthenticationTimeout(long authenticationTimeout) {
+			return withAuthenticationTimeout(Duration.ofMillis(authenticationTimeout));
+		}
+		
+		/**
+		 * Set the authentication timeout.
+		 * 
+		 * @param milliseconds authentication timeout
+		 * @return this for chaining
+		 */
+		public SshClientBuilder withAuthenticationTimeout(Duration authenticationTimeout) {
+			this.authenticationTimeout = Optional.of(authenticationTimeout);
 			return this;
 		}
 		
@@ -684,14 +739,32 @@ public class SshClient implements Closeable {
 	private final Optional<OnConfiguration> onConfigure;
 	private final String[] remotePublicKeys; 
 	private final Connection<SshClientContext> con;
+	private final Optional<Duration> authenticationTimeout;
 	
 	@SuppressWarnings("deprecation")
 	private SshClient(SshClientBuilder builder) throws IOException, SshException {
 		this.sshContext = builder.sshContext.isPresent() ? builder.sshContext.get() :new SshClientContext();
+		
+		if(!builder.authenticatorSupplier.isEmpty() || !builder.authenticators.isEmpty() || !builder.identities.isEmpty()) {
+			if(!sshContext.getAuthenticators().isEmpty())
+				throw new IllegalStateException("You cannot provide authenticators or identities if the SshClientContext already has authenticators set.");
+			sshContext.useAuthenticationService();
+		}
+		else if(builder.forceLegacyAuthenticationClient || !sshContext.getAuthenticators().isEmpty()) {
+			sshContext.useLegacyAuthentication();
+		}
+		else {
+			/* Now the default unless the user has explicitly add authenticators to the context
+			 * using deprecated methods.
+			 */
+			sshContext.useAuthenticationService();
+		}
+			
 		this.hostname = builder.hostname.orElse("localhost");
 		this.port = builder.port.orElse(22);
 		this.closeConnection = true;
 		this.onConfigure = builder.onConfigure;
+		this.authenticationTimeout = builder.authenticationTimeout;
 		
 		sshContext.setUsername(builder.username.orElseGet(() -> GUEST_USERNAME));
 		builder.policies.forEach(pol -> sshContext.setPolicy(pol.type(), pol));
@@ -707,8 +780,21 @@ public class SshClient implements Closeable {
 		var keys = new ArrayList<String>();
 		con = doConnect(hostname, port, sshContext, builder.connectTimeout.map(Duration::toMillis).orElse(DEFAULT_CONNECT_TIMEOUT), keys);
 		remotePublicKeys = keys.toArray(new String[0]); 
-		
-		if(!builder.authenticators.isEmpty() || !builder.identities.isEmpty()) {
+
+		if(builder.authenticatorSupplier.isPresent()) {
+			while(!isAuthenticated()) {
+				var auth = builder.authenticatorSupplier.get().get();
+				if(auth.isEmpty())
+					break;
+				authenticate(auth.get());
+			}
+			if(!isAuthenticated()) {
+				close();
+				throw new IOException("Authentication failed");
+			}
+		}
+		else if(!builder.authenticators.isEmpty() || !builder.identities.isEmpty()) {
+			
 			var auths = new ArrayList<>(builder.authenticators);
 			
 			if(!builder.identities.isEmpty()) {
@@ -716,7 +802,7 @@ public class SshClient implements Closeable {
 			}
 	
 			while(!isAuthenticated() && !auths.isEmpty()) {
-				authenticate(auths.remove(0), builder.connectTimeout.map(Duration::toMillis).orElse(DEFAULT_CONNECT_TIMEOUT));
+				authenticate(auths.remove(0));
 			}
 			
 			if(!isAuthenticated()) {
@@ -740,6 +826,7 @@ public class SshClient implements Closeable {
 		this.hostname = con.getRemoteIPAddress();
 		this.port = con.getRemotePort();
 		this.remotePublicKeys = con.getRemotePublicKeys();
+		this.authenticationTimeout = Optional.empty();
 	}
 	
 	@SuppressWarnings("unchecked")
@@ -1047,23 +1134,128 @@ public class SshClient implements Closeable {
 
 	}
 	
+	/**
+	 * Get the actual supported authentication methods from the server. This is only available 
+	 * after the first authentication attempt has been made and the server has responded with a list of supported methods,
+	 * before that point the list will be <code>null</code>.
+	 * <p>
+	 * Deprecated: This method is deprecated and will be removed in a future release. 
+	 * Use {@link #authenticate(ClientAuthenticator)} instead, which will use the new {@link AuthenticationService} helper
+	 * and return a {@link AuthenticationResult} with the supported methods for that connection attempt.
+	 * 
+	 * @return set of supported authentication methods, or <code>null</code> if not yet available
+	 */
+	@Deprecated(forRemoval = true, since = "3.2.0")
 	public Set<String> getAuthenticationMethods() {
 		return sshContext.getAuthenticationClient().getSupportedAuthentications();
 	}
+
+	/**
+	 * Authenticate with the server using the provided {@link ClientAuthenticator}.
+	 * This method will block until the authentication is complete or the timeout is
+	 * reached. If the timeout is reached, an {@link IOException} will be thrown. If
+	 * the authentication is cancelled, an {@link SshException} will be thrown. The
+	 * timeout used will be the default authentication timeout, which can be
+	 * configured using
+	 * {@link SshClientBuilder#withAuthenticationTimeout(Duration)}.
+	 * 
+	 * @param authenticator authenticator to use for authentication
+	 * @return result of the authentication attempt, including whether it was successful and any supported methods
+	 * @throws IOException
+	 * @throws SshException
+	 */
+	public AuthenticationResult authenticate(ClientAuthenticator authenticator) throws IOException, SshException {
+		return authenticate(authenticationTimeout.orElse(Duration.ofMillis(DEFAULT_AUTHENTICATION_TIMEOUT)), authenticator);
+	}
 	
-	public boolean authenticate(ClientAuthenticator authenticator, long timeout) throws IOException, SshException {
+	/**
+	 * Authenticate with the server using the provided {@link ClientAuthenticator}.
+	 * This method will block until the authentication is complete or the timeout is
+	 * reached. If the timeout is reached, an {@link IOException} will be thrown.
+	 * If the authentication is cancelled, an {@link SshException} will be thrown.
+	 * 
+	 * @param timeout timeout to wait for authentication to complete
+	 * @param authenticator authenticator to use for authentication
+	 * @return result of the authentication attempt, including whether it was successful and any supported methods
+	 * @throws IOException
+	 * @throws SshException
+	 */
+	public AuthenticationResult authenticate(Duration timeout, ClientAuthenticator authenticator) throws IOException, SshException {
+		
+		sshContext.useAuthenticationService();
 		
 		if(Log.isDebugEnabled()) {
 			Log.debug("Authenticating with {}", authenticator.getName());
 		}
-		sshContext.getAuthenticationClient().addAuthentication(authenticator);
-		authenticator.waitFor(timeout);
+				
+		return interruptable(() -> {
+			boolean retryOnFailure = false;
+			AuthenticationService authService = sshContext.getAuthenticationService();
+			if(!authService.getSupportedAuthentications().isEmpty() && !authService.getSupportedAuthentications().contains(authenticator.getName())) {
+				return new AuthenticationResult(false, authenticator.isMoreAuthenticationRequired(), authService.getCompletedAuthentications().toArray(new String[0]), authService.getSupportedAuthentications().toArray(new String[0]));
+			}
+			
+			do {
+				retryOnFailure = authService.authenticate(authenticator);		
+				try {
+					authenticator.waitFor(timeout);
+				} catch (InterruptedException e) {
+					throw new InterruptedIOException("Authentication interrupted.");
+				}
+				if(Log.isDebugEnabled()) {
+					Log.debug("Authentication {}", authenticator.isCancelled() ? "was cancelled" : authenticator.isSuccess() ? "succeeded" : "failed");
+				}
+				if(authenticator.isCancelled())
+					throw new SshException("Authentication cancelled.", SshException.CANCELLED_CONNECTION);
+				
+				if(authenticator.isDone() && authenticator.isSuccess()) {
+					return new AuthenticationResult(true, authenticator.isMoreAuthenticationRequired(), authService.getCompletedAuthentications().toArray(new String[0]), authService.getSupportedAuthentications().toArray(new String[0]));
+				}
+			} while(retryOnFailure);
+			
+			return new AuthenticationResult(false, authenticator.isMoreAuthenticationRequired(), authService.getCompletedAuthentications().toArray(new String[0]), authService.getSupportedAuthentications().toArray(new String[0]));			
+		});
+		
+		
+	}
+	
+	/**
+	 * Authenticate with the server using the provided {@link ClientAuthenticator}.
+	 * This method will block until the authentication is complete or the timeout is
+	 * reached. If the timeout is reached, an {@link IOException} will be thrown. If
+	 * the authentication is cancelled, an {@link SshException} will be thrown.
+	 * <p>
+	 * Using this method is not recommended, it will trigger the usage of the
+	 * deprecated {@link LegacyAuthenticationProtocolClient} helper. Instead, use the
+	 * {@link SshClientBuilder} to configure the client with the desired
+	 * authentication methods, or use the {@link #authenticate(ClientAuthenticator)} 
+	 * method which will use the new {@link AuthenticationService} helper.
+	 * 
+	 * @param authenticator authenticator to use for authentication
+	 * @param timeout timeout in milliseconds to wait for authentication to complete
+	 * @return true if authentication was successful, false otherwise
+	 * @throws IOException on I/O error or if the timeout is reached
+	 * @throws SshException if the authentication is cancelled
+	 */
+	@Deprecated(forRemoval = true, since = "3.2.0")
+	public boolean authenticate(ClientAuthenticator authenticator, long timeout) throws IOException, SshException {
+		
+		sshContext.useLegacyAuthentication();
+		
 		if(Log.isDebugEnabled()) {
-			Log.debug("Authentication {}", authenticator.isCancelled() ? "was cancelled" : authenticator.isSuccess() ? "succeeded" : "failed");
+			Log.debug("Authenticating with {}", authenticator.getName());
 		}
-		if(authenticator.isCancelled())
-			throw new SshException("Authentication cancelled.", SshException.CANCELLED_CONNECTION);
-		return authenticator.isDone() && authenticator.isSuccess();
+		
+		return interruptable(() -> {
+			sshContext.getAuthenticationClient().addAuthentication(authenticator);
+			authenticator.waitFor(timeout);
+			if(Log.isDebugEnabled()) {
+				Log.debug("Authentication {}", authenticator.isCancelled() ? "was cancelled" : authenticator.isSuccess() ? "succeeded" : "failed");
+			}
+			if(authenticator.isCancelled())
+				throw new SshException("Authentication cancelled.", SshException.CANCELLED_CONNECTION);
+			return authenticator.isDone() && authenticator.isSuccess();
+		});
 	}
 
 	public boolean isAuthenticated() {
@@ -1143,6 +1335,36 @@ public class SshClient implements Closeable {
 
 	public static String resolveServerFingerprint(String host, int port) throws Exception {
 		return resolveServerFingerprint(host, port, null);	
+	}
+	
+	private <V> V interruptable(Callable<V> callable) throws IOException, SshException {
+
+		Thread thisThread = Thread.currentThread();
+		EventListener lstnr = new EventListener() {
+			@Override
+			public void processEvent(Event evt) {
+				if(evt.getId() == EventCodes.EVENT_DISCONNECTED) {
+					thisThread.interrupt();
+				}
+			}
+		};
+		
+		
+		try {
+			con.addEventListener(lstnr);
+			return callable.call();
+		}
+		catch(Exception e) {
+			if(e instanceof IOException)
+				throw (IOException)e;
+			else if(e instanceof SshException)
+				throw (SshException)e;
+			else
+				throw new IOException(e.getMessage(), e);
+		}
+		finally {
+			con.removeEventListener(lstnr);
+		}
 	}
 	
 	public static String resolveServerFingerprint(String host, int port, String alg) throws Exception {

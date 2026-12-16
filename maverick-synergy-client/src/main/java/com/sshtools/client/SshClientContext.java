@@ -61,6 +61,7 @@ import com.sshtools.synergy.ssh.components.SshKeyExchange;
  */
 public class SshClientContext extends SshContext {
 	
+	@Deprecated
 	List<ClientAuthenticator> authenticators = new ArrayList<ClientAuthenticator>();
 
 	BannerDisplay bannerDisplay;
@@ -72,6 +73,7 @@ public class SshClientContext extends SshContext {
 	Collection<ClientStateListener> stateListeners = new ArrayList<ClientStateListener>();
 	
 	int subsystemCacheSize = 65535 * 10;
+	int kexes = 0;
 	
 	ChannelFactory<SshClientContext> channelFactory = new DefaultClientChannelFactory();
 	
@@ -79,7 +81,7 @@ public class SshClientContext extends SshContext {
 			.synchronizedMap(new HashMap<String, GlobalRequestHandler<SshClientContext>>());
 
 	SocketConnectionFactory socketConnectionFactory = new DefaultSocketConnectionFactory();
-	AuthenticationProtocolClient authenticationClient; 
+	LegacyAuthenticationProtocolClient authenticationClient; 
 	
 	private HostKeyVerification hkv = new NoOpKnownHosts();
 	
@@ -90,6 +92,12 @@ public class SshClientContext extends SshContext {
 				= new ConnectionManager<SshClientContext>("client");
 	
 	private boolean preferKeyboardInteractiveOverPassword = true;
+
+	private AuthenticationService authenticationService;
+
+	private boolean useAuthenticationService;
+
+	private boolean useLegacyAuthentication;
 	
 	private static ComponentFactory<SshKeyExchange<SshClientContext>> verifiedKeyExchanges;
 	
@@ -177,16 +185,59 @@ public class SshClientContext extends SshContext {
 	}
 	
 	public void keysExchanged(boolean first) {
+		kexes++;
 		if(first) {
-			transport.startService(authenticationClient = new AuthenticationProtocolClient(
+			if(useAuthenticationService) {
+				getAuthenticationService();
+			}
+			else {
+				getAuthenticationClient();
+			}
+		}
+	}
+
+	/**
+	 * Deprecated. There should be no need to access the authentication client 
+	 * directly. Use {@link SshClientBuilder#addAuthenticators(ClientAuthenticator...))} instead
+	 * or {@link SshClient#authenticate(ClientAuthenticator)} and variants to perform authentication.
+	 * Once this method is called the deprecated {@link LegacyAuthenticationProtocolClient} will be created 
+	 * and started and used for all authentication requests.
+	 * 
+	 * @return authentication client, or null if no keys have been exchanged
+	 */
+	@Deprecated(since="3.2.2", forRemoval=true)
+	public LegacyAuthenticationProtocolClient getAuthenticationClient() {
+		if(kexes == 0) {
+			return null;
+		}
+		useLegacyAuthentication();
+		if(authenticationService != null) {
+			throw new IllegalStateException("Cannot get deprecated authentication client after the new authentication service has been created");
+		}
+		if(authenticationClient == null) {
+			transport.startService(authenticationClient = new LegacyAuthenticationProtocolClient(
 					transport,
 					SshClientContext.this,
 					username));
 		}
-	}
-
-	public AuthenticationProtocolClient getAuthenticationClient() {
 		return authenticationClient;
+	}
+	
+	AuthenticationService getAuthenticationService() {
+		if(kexes == 0) {
+			throw new IllegalStateException("Cannot get authentication service until after the first key exchange has completed");
+		}
+		useAuthenticationService();
+		if(authenticationClient != null) {
+			throw new IllegalStateException("Cannot get authentication service after the deprecated authentication client has been created");
+		}
+		if(authenticationService == null) {
+			transport.startService(authenticationService = new AuthenticationService(
+					transport,
+					SshClientContext.this,
+					username));
+		}
+		return authenticationService;
 	}
 	
 	@SuppressWarnings("unchecked")
@@ -274,11 +325,13 @@ public class SshClientContext extends SshContext {
 		return this;
 	}
 
+	@Deprecated
 	public SshClientContext addAuthenticator(ClientAuthenticator auth) {
 		authenticators.add(auth);
 		return this;
 	}
 
+	@Deprecated
 	public List<ClientAuthenticator> getAuthenticators() {
 		return authenticators;
 	}
@@ -347,11 +400,11 @@ public class SshClientContext extends SshContext {
 //			throw new IllegalStateException("You cannot call authenticate until the connection has been established");
 //		}
 //		
-//		if(!(transport.getActiveService() instanceof AuthenticationProtocolClient)) {
+//		if(!(transport.getActiveService() instanceof LegacyAuthenticationProtocolClient)) {
 //			throw new IllegalStateException("You cannot call authenticate until the connection has been established");
 //		}
 //		
-//		((AuthenticationProtocolClient) transport.getActiveService()).addAuthentication(authenticator);
+//		((LegacyAuthenticationProtocolClient) transport.getActiveService()).addAuthentication(authenticator);
 //		return authenticator;
 //	}
 
@@ -447,6 +500,20 @@ public class SshClientContext extends SshContext {
 	@Override
 	protected String getConfigName() {
 		return System.getProperty("maverick.configName", "ssh.cfg");
+	}
+
+	void useAuthenticationService() {
+		if(useLegacyAuthentication) {
+			throw new IllegalStateException("Cannot use the new authentication service after the deprecated authentication client has been created");
+		}
+		useAuthenticationService = true;
+	}
+	
+	void useLegacyAuthentication() {
+		if(useAuthenticationService) {
+			throw new IllegalStateException("Cannot use the deprecated authentication client after the new authentication service has been created");
+		}
+		useLegacyAuthentication = true;
 	}
 
 }

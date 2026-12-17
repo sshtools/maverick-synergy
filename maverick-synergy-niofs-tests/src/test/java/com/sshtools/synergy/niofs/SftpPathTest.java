@@ -199,8 +199,9 @@ public class SftpPathTest extends AbstractNioFsTest {
 			assertEquals(tmpDir.toString() + "/some/sub/folder/somefile/../../c1", t1.toString());
 			t1 = t1.normalize();
 			assertEquals(tmpDir.toString() + "/some/sub/c1", t1.toString());
-			t1 = t1.resolve("../../../../../../../../../d1");
-			assertEquals(tmpDir.toString() + "/some/sub/c1/../../../../../../../../../d1", t1.toString());
+			var toRoot = "../".repeat(t1.getNameCount()) + "d1";
+			t1 = t1.resolve(toRoot);
+			assertEquals(tmpDir.toString() + "/some/sub/c1/" + toRoot, t1.toString());
 			t1 = t1.normalize();
 			assertEquals("/d1", t1.toString());
 		});

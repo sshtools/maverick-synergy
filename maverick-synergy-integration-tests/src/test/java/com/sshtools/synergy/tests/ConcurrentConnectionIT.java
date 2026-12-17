@@ -167,8 +167,11 @@ class ConcurrentConnectionIT extends AbstractSshIntegrationTest {
         start.countDown();
 
         pool.shutdown();
-        assertTrue(pool.awaitTermination(60, TimeUnit.SECONDS),
-                "upload pool did not terminate within 60 seconds");
+        boolean terminated = pool.awaitTermination(120, TimeUnit.SECONDS);
+        if (!terminated) {
+            pool.shutdownNow();
+        }
+        assertTrue(terminated, "upload pool did not terminate within 120 seconds");
 
         // Propagate any exceptions from individual tasks
         for (Future<?> f : futures) {

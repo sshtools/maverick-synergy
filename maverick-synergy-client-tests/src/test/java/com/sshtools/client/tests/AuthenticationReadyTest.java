@@ -53,4 +53,69 @@ class AuthenticationReadyTest {
         service.processMessage(new byte[] {51, 0, 0, 0, 8, 'p', 'a', 's', 's', 'w', 'o', 'r', 'd', 0});
         verify(future).connected(eq(endpoint), any());
     }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(5)
+    void skippingProbeAllowsImmediateAuthenticationAndOnlyPublishesOnce() throws Exception {
+        var endpoint = mock(TransportProtocolClient.class, RETURNS_DEEP_STUBS);
+        var config = mock(SshClientContext.class);
+        when(config.isSkipNoneAuthentication()).thenReturn(true);
+        var service = new AuthenticationService(endpoint, config, "user") {
+            void publishAgain() { signalReady(); }
+        };
+        var method = mock(com.sshtools.client.ClientAuthenticator.class);
+        var future = endpoint.getConnectFuture();
+        doAnswer(call -> {
+            service.authenticate(method);
+            return null;
+        }).when(future).connected(eq(endpoint), any());
+        service.start();
+        service.publishAgain();
+        verify(method).authenticate(endpoint, "user");
+        verify(endpoint.getConnectFuture()).connected(eq(endpoint), any());
+        verify(endpoint, never()).postMessage(any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(5)
+    void legacyClientCanSkipProbe() throws Exception {
+        var endpoint = mock(TransportProtocolClient.class, RETURNS_DEEP_STUBS);
+        var config = mock(SshClientContext.class);
+        when(config.isSkipNoneAuthentication()).thenReturn(true);
+        var service = new com.sshtools.client.LegacyAuthenticationProtocolClient(endpoint, config, "user");
+        service.start();
+        verify(endpoint.getConnectFuture()).connected(eq(endpoint), any());
+        verify(endpoint, never()).postMessage(any());
+        var method = mock(com.sshtools.client.ClientAuthenticator.class);
+        service.addAuthentication(java.util.List.of(method));
+        verify(method).authenticate(endpoint, "user");
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(5)
+    void earlyCallerDoesNotHoldTheServiceLockWhileWaitingForDiscovery() throws Exception {
+        var endpoint = mock(TransportProtocolClient.class, RETURNS_DEEP_STUBS);
+        var waiting = new java.util.concurrent.CountDownLatch(1);
+        var service = new AuthenticationService(endpoint, mock(SshClientContext.class), "user") {
+            @Override
+            protected void checkReady() throws java.io.IOException {
+                assertFalse(Thread.holdsLock(this));
+                waiting.countDown();
+                super.checkReady();
+            }
+        };
+        service.start();
+        var method = mock(com.sshtools.client.ClientAuthenticator.class);
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var pending = executor.submit(() -> service.authenticate(method));
+            assertTrue(waiting.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            verify(method, never()).authenticate(any(), any());
+            service.processMessage(new byte[] {51, 0, 0, 0, 8, 'p', 'a', 's', 's', 'w', 'o', 'r', 'd', 0});
+            pending.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            verify(method).authenticate(endpoint, "user");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
 }

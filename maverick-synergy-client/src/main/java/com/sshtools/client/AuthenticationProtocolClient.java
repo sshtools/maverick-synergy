@@ -31,6 +31,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.StringTokenizer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import com.sshtools.common.events.Event;
@@ -67,6 +70,8 @@ public abstract class AuthenticationProtocolClient implements Service {
 	protected Phase phase = Phase.IDLE;
 	protected ClientAuthenticator currentAuthenticator;
 	
+	private final AtomicBoolean ready = new AtomicBoolean();
+	private final CountDownLatch startup = new CountDownLatch(1);
 	private int attempts;
 	private final Date authenticationStarted = new Date();
 	private final List<String> completedAuthentications = new ArrayList<>();
@@ -149,10 +154,6 @@ public abstract class AuthenticationProtocolClient implements Service {
 
 					completedAuthentications.add(currentAuthenticator.getName());
 
-					if(currentAuthenticator.getName().equals("none")) {
-						transport.getConnectFuture().connected(transport, transport.getConnection());
-					}
-
 					currentAuthenticator.success();
 
 
@@ -176,6 +177,9 @@ public abstract class AuthenticationProtocolClient implements Service {
 													EventCodes.ATTRIBUTE_OPERATION_FINISHED,
 													new Date()));
 
+				}
+				if(currentAuthenticator == noneAuthenticator) {
+					signalReady();
 				}
 				return true;
 			case SSH_MSG_USERAUTH_FAILURE:
@@ -218,7 +222,7 @@ public abstract class AuthenticationProtocolClient implements Service {
 				// A connect listener can immediately start another authentication method.
 				// Publish only after the probe is complete and its monitor has been released.
 				if(initialProbe) {
-					transport.getConnectFuture().connected(transport, transport.getConnection());
+					signalReady();
 				}
 				return true;
 			case SSH_MSG_USERAUTH_BANNER:
@@ -295,25 +299,30 @@ public abstract class AuthenticationProtocolClient implements Service {
 		return String.format("%d authentication attempts made", attempts);
 	}
 	
-	protected void checkReady() throws IOException {
-		if(transport.getDisconnectFuture().isDone()) {
-			throw new IOException("SSH client has been disconnected!");
+	/** Publish a usable authentication service once, independently of method discovery. */
+	protected final void signalReady() {
+		if(!transport.getDisconnectFuture().isDone() && ready.compareAndSet(false, true)) {
+			startup.countDown();
+			transport.getConnectFuture().connected(transport, transport.getConnection());
 		}
-		if(!noneAuthenticator.isDone()) {
-			if(Log.isDebugEnabled()) {
-				Log.debug("Authentication protocol is NOT ready");
-			}
-			noneAuthenticator.waitFor(30000);
-			if(!noneAuthenticator.isDone()) {
+	}
+
+	protected void checkReady() throws IOException {
+		try {
+			if(!startup.await(30, TimeUnit.SECONDS)) {
 				throw new IOException("Timeout waiting for authentication protocol to start");
 			}
-			if(Log.isDebugEnabled()) {
-				Log.debug("Authentication protocol is ready");
-			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new java.io.InterruptedIOException("Authentication startup interrupted");
+		}
+		if(!ready.get() || transport.getDisconnectFuture().isDone()) {
+			throw new IOException("SSH client has been disconnected!");
 		}
 	}
 
 	protected final void onDisconnect(TransportProtocolClient transport) {
+		startup.countDown();
 		synchronized (AuthenticationProtocolClient.this) {
 			if(Objects.nonNull(currentAuthenticator)) {
 				if(!currentAuthenticator.isDone()) {

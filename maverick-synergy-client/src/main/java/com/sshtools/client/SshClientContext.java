@@ -98,6 +98,7 @@ public class SshClientContext extends SshContext {
 	private boolean useAuthenticationService;
 
 	private boolean useLegacyAuthentication;
+	private boolean skipNoneAuthentication;
 	
 	private static ComponentFactory<SshKeyExchange<SshClientContext>> verifiedKeyExchanges;
 	
@@ -407,6 +408,21 @@ public class SshClientContext extends SshContext {
 //		((LegacyAuthenticationProtocolClient) transport.getActiveService()).addAuthentication(authenticator);
 //		return authenticator;
 //	}
+
+	/** @return whether the initial SSH "none" authentication probe is disabled */
+	public boolean isSkipNoneAuthentication() {
+		return skipNoneAuthentication;
+	}
+
+	/**
+	 * Set before connecting to start directly with the first configured method.
+	 * By default the client sends "none" to discover supported methods and allow
+	 * servers that require no authentication to accept the connection.
+	 * @param skip true to omit the probe and start with an unknown method list
+	 */
+	public void setSkipNoneAuthentication(boolean skip) {
+		skipNoneAuthentication = skip;
+	}
 
 	public boolean getPreferKeyboardInteractiveOverPassword() {
 		return preferKeyboardInteractiveOverPassword;

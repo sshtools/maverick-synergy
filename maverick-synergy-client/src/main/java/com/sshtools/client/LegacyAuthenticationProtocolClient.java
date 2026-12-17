@@ -50,16 +50,22 @@ public class LegacyAuthenticationProtocolClient extends AuthenticationProtocolCl
 		}
 
 		try {
+			boolean skipProbe = context.isSkipNoneAuthentication();
 			synchronized (this) {
-				addAuthentication(noneAuthenticator, false);
+				if(!skipProbe) {
+					addAuthentication(noneAuthenticator, false);
+				}
 				if(!context.getAuthenticators().isEmpty()) {
 					for (ClientAuthenticator ca : context.getAuthenticators()) {
 						addAuthentication(ca, false);
 					}
 				}
 			}
+			if(skipProbe) {
+				signalReady();
+			}
 		} catch (IOException e) {
-			Log.error("Faild to send none authentication request", e);
+			Log.error("Failed to start authentication", e);
 			transport.disconnected();
 		}
 
@@ -89,9 +95,13 @@ public class LegacyAuthenticationProtocolClient extends AuthenticationProtocolCl
 		return false;
 	}
 
-	public synchronized void addAuthentication(Collection<ClientAuthenticator> auths) throws IOException, SshException {	
-		for(ClientAuthenticator auth : auths) {
-			addAuthentication(auth);
+	public void addAuthentication(Collection<ClientAuthenticator> auths) throws IOException, SshException {
+		if(auths.isEmpty()) return;
+		checkReady();
+		synchronized(this) {
+			for(ClientAuthenticator auth : auths) {
+				addAuthentication(auth, false);
+			}
 		}
 	}
 	

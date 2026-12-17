@@ -49,14 +49,15 @@ public class AuthenticationService extends AuthenticationProtocolClient {
 
 	public boolean authenticate(ClientAuthenticator authenticator) throws IOException, SshException {
 		
+		// The probe response needs this monitor to release the authentication slot.
+		if(authenticator != noneAuthenticator) {
+			checkReady();
+		}
 		synchronized(this) {
 			if(authenticator.equals(currentAuthenticator)) {
 				throw new IllegalStateException("Authentication already in progress");
 			}
 			
-			if(!(authenticator instanceof NoneAuthenticator)) {
-				checkReady();
-			}
 			
 			if(Log.isDebugEnabled()) {
 				Log.debug("Adding {} authentication", authenticator.getName());
@@ -124,7 +125,11 @@ public class AuthenticationService extends AuthenticationProtocolClient {
 	@Override
 	public void start() throws SshException {
 		try {
-			authenticate(noneAuthenticator);
+			if(context.isSkipNoneAuthentication()) {
+				signalReady();
+			} else {
+				authenticate(noneAuthenticator);
+			}
 		} catch (IOException e) {
 			throw new SshException(e);
 		}

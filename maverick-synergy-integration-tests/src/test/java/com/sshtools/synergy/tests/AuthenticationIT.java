@@ -151,6 +151,24 @@ class AuthenticationIT extends AbstractSshIntegrationTest {
     }
 
     @Test
+    @DisplayName("Password authentication can start without an initial none probe")
+    void directPasswordAuthentication() throws Exception {
+        try (var client = SshClientBuilder.create()
+                .withHostname("127.0.0.1")
+                .withPort(SERVER.getPort())
+                .withUsername(SshServerExtension.TEST_USER)
+                .onConfigure(ctx -> {
+                    ctx.setSkipNoneAuthentication(true);
+                    ctx.setHostKeyVerification((host, pk) -> true);
+                }).build()) {
+            assertFalse(client.isAuthenticated());
+            assertTrue(client.authenticate(java.time.Duration.ofSeconds(5),
+                    com.sshtools.client.PasswordAuthenticator.forPassword(SshServerExtension.TEST_PASSWORD)).success());
+            assertTrue(client.isAuthenticated());
+        }
+    }
+
+    @Test
     @DisplayName("Incorrect password throws IOException")
     void incorrectPasswordRejected() {
         assertThrows(IOException.class, () ->

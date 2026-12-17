@@ -38,6 +38,7 @@ import com.sshtools.common.events.Event;
 import com.sshtools.common.events.EventCodes;
 import com.sshtools.common.events.EventListener;
 import com.sshtools.common.events.EventServiceImplementation;
+import com.sshtools.common.forwarding.ForwardingPolicy;
 import com.sshtools.common.forwarding.ForwardingPolicy.ForwardingPolicyBuilder;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.permissions.Policy;
@@ -340,9 +341,11 @@ public final class CallbackClient implements ChannelFactoryListener<SshServerCon
 	}
 
 	protected void configureForwarding(SshServerContext sshContext, ICallbackConfiguration config) {
-		sshContext.setPolicy(ForwardingPolicyBuilder.create().
-				allowAll().
-				build());
+		if(sshContext.getPolicy(ForwardingPolicy.class) == null) {
+			sshContext.setPolicy(ForwardingPolicyBuilder.create().
+					allowAll().
+					build());
+		}
 	}
 
 	@Override

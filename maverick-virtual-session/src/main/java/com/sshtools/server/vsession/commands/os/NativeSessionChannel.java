@@ -183,7 +183,7 @@ public class NativeSessionChannel extends SessionChannelNG {
 			return true;
 
 		} catch (IOException e) {
-			e.printStackTrace();
+			Log.warn("Error starting shell", e);
 			return false;
 		}
 	}

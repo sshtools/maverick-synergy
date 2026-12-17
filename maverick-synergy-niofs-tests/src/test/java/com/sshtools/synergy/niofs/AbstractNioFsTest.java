@@ -91,7 +91,7 @@ public abstract class AbstractNioFsTest {
 
 	@Before
 	public void setupSshd() throws Exception {
-		tmpDir = Files.createTempDirectory("niofsTests");
+		tmpDir = Files.createTempDirectory("niofsTests").toRealPath();
 
 		server = new SshServer("127.0.0.1", 0) {
 

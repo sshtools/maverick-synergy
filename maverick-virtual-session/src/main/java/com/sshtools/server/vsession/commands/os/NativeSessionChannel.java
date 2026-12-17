@@ -42,6 +42,8 @@ import org.apache.commons.lang3.SystemUtils;
 import com.pty4j.PtyProcess;
 import com.pty4j.PtyProcessBuilder;
 import com.pty4j.WinSize;
+import com.sshtools.common.events.Event;
+import com.sshtools.common.events.EventCodes;
 import com.sshtools.common.logger.Log;
 import com.sshtools.common.ssh.Channel;
 import com.sshtools.common.ssh.ChannelEventListener;
@@ -163,7 +165,17 @@ public class NativeSessionChannel extends SessionChannelNG {
 					try {
 						resumeDataCaching();
 					} finally {
-						removeEventListener(l);
+						try {
+							removeEventListener(l);
+						}
+						finally {
+							try {
+								close();
+							}
+							finally {
+								getConnection().fireEvent(new Event(this, EventCodes.EVENT_SHELL_SESSION_STOPPED, true));
+							}
+						}
 					}
 				}
 			});

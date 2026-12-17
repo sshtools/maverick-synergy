@@ -174,6 +174,7 @@ public class EventCodes {
 		public static final int EVENT_FORWARDING_REMOTE_STOPPED =	0xFF000031;
 		public static final int EVENT_SHELL_SESSION_STARTED =		0xFF000032;
 		public static final int EVENT_SHELL_COMMAND = 				0xFF000033;
+		public static final int EVENT_SHELL_SESSION_STOPPED = 		0xFF000034;
 		
 		// SCP Events
 		public static final int EVENT_SCP_UPLOAD_STARTED 	= 		0xFF000042;

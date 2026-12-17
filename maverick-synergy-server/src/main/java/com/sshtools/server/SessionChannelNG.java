@@ -374,16 +374,16 @@ public abstract class SessionChannelNG extends ChannelNG<SshServerContext> imple
 
 				if (shellSuccess) {
 					success = startShell();
-				} else
-
+				} else {
 					success = shellSuccess;
+				}
 
-					EventServiceImplementation.getInstance().fireEvent(
-						new Event(this,
-								EventCodes.EVENT_SHELL_SESSION_STARTED,
-								success).addAttribute(
-								EventCodes.ATTRIBUTE_CONNECTION,
-								getConnection()));
+				EventServiceImplementation.getInstance().fireEvent(
+					new Event(this,
+							EventCodes.EVENT_SHELL_SESSION_STARTED,
+							success).addAttribute(
+							EventCodes.ATTRIBUTE_CONNECTION,
+							getConnection()));
 
 				if(Log.isDebugEnabled())
 					Log.debug("Shell " + (success ? "started" : "failed"));

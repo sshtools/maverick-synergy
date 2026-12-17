@@ -1240,7 +1240,12 @@ public class SshClient implements Closeable {
 	@Deprecated(forRemoval = true, since = "3.2.0")
 	public boolean authenticate(ClientAuthenticator authenticator, long timeout) throws IOException, SshException {
 		
-		sshContext.useLegacyAuthentication();
+		try {
+			sshContext.useLegacyAuthentication();
+		}
+		catch(IllegalStateException e) {
+			return authenticate(Duration.ofMillis(timeout), authenticator).success();
+		}
 		
 		if(Log.isDebugEnabled()) {
 			Log.debug("Authenticating with {}", authenticator.getName());
@@ -1353,6 +1358,9 @@ public class SshClient implements Closeable {
 		try {
 			con.addEventListener(lstnr);
 			return callable.call();
+		}
+		catch(RuntimeException e) {
+			throw e;
 		}
 		catch(Exception e) {
 			if(e instanceof IOException)

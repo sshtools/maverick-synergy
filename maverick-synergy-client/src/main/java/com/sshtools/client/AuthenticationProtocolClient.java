@@ -198,12 +198,8 @@ public abstract class AuthenticationProtocolClient implements Service {
 					supportedAuths.add(t.nextToken());
 				}
 
+				boolean initialProbe = currentAuthenticator == noneAuthenticator;
 				synchronized(currentAuthenticator) {
-
-					if(currentAuthenticator.getName().equals("none")) {
-						transport.getConnectFuture().connected(transport, transport.getConnection());
-					}
-
 					if(partial) {
 						completedAuthentications.add(currentAuthenticator.getName());
 						currentAuthenticator.success(true, auths.split(","));
@@ -219,6 +215,11 @@ public abstract class AuthenticationProtocolClient implements Service {
 
 				}
 
+				// A connect listener can immediately start another authentication method.
+				// Publish only after the probe is complete and its monitor has been released.
+				if(initialProbe) {
+					transport.getConnectFuture().connected(transport, transport.getConnection());
+				}
 				return true;
 			case SSH_MSG_USERAUTH_BANNER:
 				if (phase == Phase.COMPLETE) {

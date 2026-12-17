@@ -65,6 +65,8 @@ public interface ForwardingHandle extends  Closeable {
 	 */
 	public static ForwardingHandle onClose(ForwardingHandle delegate, Consumer<ForwardingHandle> onClose) {
 		return new ForwardingHandle() {
+			private final Object closeLock = new Object();
+			private boolean closed;
 
 			@Override					
 			public String toString() {
@@ -73,11 +75,17 @@ public interface ForwardingHandle extends  Closeable {
 			
 			@Override
 			public void close(boolean killActiveTunnels) throws IOException {
-				try {
-					delegate.close(killActiveTunnels);
-				}
-				finally {
-					onClose.accept(this);
+				synchronized (closeLock) {
+					if (closed) {
+						return;
+					}
+					closed = true;
+					try {
+						delegate.close(killActiveTunnels);
+					}
+					finally {
+						onClose.accept(this);
+					}
 				}
 			}
 			

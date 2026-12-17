@@ -192,6 +192,9 @@ class PortForwardingIT extends AbstractSshIntegrationTest {
             }
 
             ssh.stopLocalForwarding("127.0.0.1", localPort);
+            assertTrue(ssh.getContext().getForwardingManager()
+                    .getLocalBinds(ssh.getConnection().getConnectionProtocol()).isEmpty(),
+                    "stopLocalForwarding() must detach an OS-assigned port");
         }
 
         assertTrue(receivedLatch.await(0, TimeUnit.SECONDS),
@@ -210,6 +213,9 @@ class PortForwardingIT extends AbstractSshIntegrationTest {
                 int localPort = ssh.startLocalForwarding("127.0.0.1", 0, "127.0.0.1", echoPort);
                 assertTrue(localPort > 0, "iteration " + i + ": port must be positive");
                 ssh.stopLocalForwarding("127.0.0.1", localPort);
+                assertTrue(ssh.getContext().getForwardingManager()
+                        .getLocalBinds(ssh.getConnection().getConnectionProtocol()).isEmpty(),
+                        "stopLocalForwarding() must detach an OS-assigned port");
             }
         }
     }
@@ -385,6 +391,9 @@ class PortForwardingIT extends AbstractSshIntegrationTest {
                     }
 
                     stopFuture.get(5, TimeUnit.SECONDS);
+                    assertTrue(teardownClient.getContext().getForwardingManager()
+                            .getLocalBinds(teardownClient.getConnection().getConnectionProtocol()).isEmpty(),
+                            "iteration " + i + ": stopped forwarding must be detached");
                 } finally {
                     racePool.shutdownNow();
                     racePool.awaitTermination(5, TimeUnit.SECONDS);

@@ -80,8 +80,9 @@ public abstract class SocketForwardingChannel<T extends SshContext> extends Forw
 				con.getContext().getPolicy(ForwardingPolicy.class).getForwardingMaxWindowSize(),
 				con.getContext().getPolicy(ForwardingPolicy.class).getForwardingMaxWindowSize(), 
 				con.getContext().getPolicy(ForwardingPolicy.class).getForwardingMinWindowSize());
+		// This buffer drains local socket data outbound and must not consume the SSH receive window.
 		toChannel = new ForwardingDataWindow(con.getContext().getPolicy(ForwardingPolicy.class).getForwardingMaxWindowSize().longValue(), 
-				this);
+				null);
 	}
 
 	protected CachingDataWindow createCache(long maximumWindowSpace) {

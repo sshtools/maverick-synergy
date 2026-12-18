@@ -45,9 +45,14 @@ public class KeyboardInteractiveAuthenticator extends SimpleClientAuthenticator 
 	TransportProtocolClient transport;
 	String username;
 	boolean completeFutureOnFailure = true;
+	boolean prompted;
 	
 	public KeyboardInteractiveAuthenticator(KeyboardInteractiveCallback callback) {
 		this.callback = callback;
+	}
+	
+	protected boolean isPrompted() {
+		return prompted;
 	}
 	
 	@Override
@@ -77,7 +82,7 @@ public class KeyboardInteractiveAuthenticator extends SimpleClientAuthenticator 
 		
 		switch(msg.read()) {
 		case SSH_MSG_USERAUTH_INFO_REQUEST:
-			
+			prompted = true;
 			if(Log.isDebugEnabled()) {
 				Log.debug("SSH_MSG_USERAUTH_INFO_REQUEST received");
 			}

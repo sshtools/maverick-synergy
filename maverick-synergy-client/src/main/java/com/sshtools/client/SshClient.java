@@ -1200,7 +1200,11 @@ public class SshClient implements Closeable {
 				try {
 					authenticator.waitFor(timeout);
 				} catch (InterruptedException e) {
-					throw new InterruptedIOException("Authentication interrupted.");
+					if(isConnected())
+						throw new InterruptedIOException("Authentication interrupted.");
+					else {
+						throw new IOException("Authentication timeout.");
+					}
 				}
 				if(Log.isDebugEnabled()) {
 					Log.debug("Authentication {}", authenticator.isCancelled() ? "was cancelled" : authenticator.isSuccess() ? "succeeded" : "failed");

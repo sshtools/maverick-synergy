@@ -53,40 +53,38 @@ public class AuthenticationService extends AuthenticationProtocolClient {
 		if(authenticator != noneAuthenticator) {
 			checkReady();
 		}
+		
+		if(Log.isDebugEnabled()) {
+			Log.debug("Adding {} authentication", authenticator.getName());
+		}
+		
+		if(authenticator instanceof PasswordAuthenticator) {
+			if(supportedAuths != null && supportedAuths.contains("keyboard-interactive") &&
+					(!supportedAuths.contains("password") || context.getPreferKeyboardInteractiveOverPassword())) {
+				
+				if(Log.isDebugEnabled()) {
+					Log.debug("We prefer keyboard-interactive over password so injecting keyboard-interactive authenticator");
+				}
+
+				return authenticate(new KeyboardInteractiveAuthenticator(
+						new PasswordOverKeyboardInteractiveCallback(
+								((PasswordAuthenticator) authenticator))) {
+					@Override
+					public synchronized void done(boolean success) {
+						if(success || (!success && !supportedAuths.contains("password"))) {
+							((PasswordAuthenticator)authenticator).done(success);
+						}
+						super.done(success);
+					}
+				});
+			}
+			
+		} 
+		
 		synchronized(this) {
 			if(authenticator.equals(currentAuthenticator)) {
 				throw new IllegalStateException("Authentication already in progress");
 			}
-			
-			
-			if(Log.isDebugEnabled()) {
-				Log.debug("Adding {} authentication", authenticator.getName());
-			}
-			
-			if(authenticator instanceof PasswordAuthenticator) {
-				if(supportedAuths != null && supportedAuths.contains("keyboard-interactive") &&
-						(!supportedAuths.contains("password") || context.getPreferKeyboardInteractiveOverPassword())) {
-					
-					if(Log.isDebugEnabled()) {
-						Log.debug("We prefer keyboard-interactive over password so injecting keyboard-interactive authenticator");
-					}
-
-					authenticate(new KeyboardInteractiveAuthenticator(
-							new PasswordOverKeyboardInteractiveCallback(
-									((PasswordAuthenticator) authenticator))) {
-						@Override
-						public synchronized void done(boolean success) {
-							if(success || (!success && !supportedAuths.contains("password"))) {
-								((PasswordAuthenticator)authenticator).done(success);
-							}
-							super.done(success);
-						}
-					});
-					
-					return true;
-				}
-				
-			} 
 			
 			currentAuthenticator = authenticator;
 			phase = Phase.WAIT_METHOD_RESPONSE;
@@ -120,6 +118,7 @@ public class AuthenticationService extends AuthenticationProtocolClient {
 	protected void onAuthFailure(boolean partial) throws IOException, SshException {
 		failed = true;
 		partialFailure = partial;
+		currentAuthenticator = null;
 	}
 
 	@Override

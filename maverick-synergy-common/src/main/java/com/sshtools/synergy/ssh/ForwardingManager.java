@@ -57,29 +57,35 @@ public class ForwardingManager<T extends SshContext> {
 	 * @return handle handle
 	 */
 	public static ForwardingHandle attachToConnection(Connection<?> conn, ForwardingHandle handle) {
-		@SuppressWarnings("unchecked")
-		List<ForwardingHandle> hndls = (List<ForwardingHandle>) conn.getProperty(handle.type().key());
-		if(hndls == null) {
-			hndls = Collections.synchronizedList(new ArrayList<>());
-			
-			var fhndls = hndls;
-			EventListener listener = (evt) -> {
-				if(evt.getId() == EventCodes.EVENT_DISCONNECTED) {
-					new ArrayList<>(fhndls).forEach(h -> {
-						try {
-							h.close();
-						} catch (IOException e) {
+		synchronized (conn) {
+			@SuppressWarnings("unchecked")
+			List<ForwardingHandle> hndls = (List<ForwardingHandle>) conn.getProperty(handle.type().key());
+			if(hndls == null) {
+				hndls = Collections.synchronizedList(new ArrayList<>());
+
+				var fhndls = hndls;
+				EventListener listener = (evt) -> {
+					if(evt.getId() == EventCodes.EVENT_DISCONNECTED) {
+						List<ForwardingHandle> snapshot;
+						synchronized(fhndls) {
+							snapshot = new ArrayList<>(fhndls);
 						}
-					});
-				}
-			};
-			
-			conn.setProperty(handle.type().key() + "-listener", listener);
-			conn.setProperty(handle.type().key(), hndls);
-			conn.addEventListener(listener);
+						snapshot.forEach(h -> {
+							try {
+								h.close();
+							} catch (IOException e) {
+							}
+						});
+					}
+				};
+
+				conn.setProperty(handle.type().key() + "-listener", listener);
+				conn.setProperty(handle.type().key(), hndls);
+				conn.addEventListener(listener);
+			}
+			hndls.add(handle);
+			return handle;
 		}
-		hndls.add(handle);
-		return handle;
 	}
 	
 	/**
@@ -91,21 +97,23 @@ public class ForwardingManager<T extends SshContext> {
 	 * @return handle was removed
 	 */
 	public static boolean detachFromConnection(Connection<?> conn, ForwardingHandle handle) {
-		@SuppressWarnings("unchecked")
-		List<ForwardingHandle> hndls = (List<ForwardingHandle>) conn.getProperty(handle.type().key());
-		if(hndls != null) {
-			var removed = hndls.remove(handle);
-			if(hndls.isEmpty()) {
-				conn.removeProperty(handle.type().key());
-				EventListener listener = (EventListener) conn.getProperty(handle.type().key() + "-listener");
-				if(listener != null) {
-					conn.removeEventListener(listener);
+		synchronized (conn) {
+			@SuppressWarnings("unchecked")
+			List<ForwardingHandle> hndls = (List<ForwardingHandle>) conn.getProperty(handle.type().key());
+			if(hndls != null) {
+				var removed = hndls.remove(handle);
+				if(hndls.isEmpty()) {
+					conn.removeProperty(handle.type().key());
+					EventListener listener = (EventListener) conn.getProperty(handle.type().key() + "-listener");
+					if(listener != null) {
+						conn.removeEventListener(listener);
+					}
+					conn.removeProperty(handle.type().key() + "-listener");
 				}
-				conn.removeProperty(handle.type().key() + "-listener");
+				return removed;
 			}
-			return removed;
+			return false;
 		}
-		return false;
 	}
 
 	/**
@@ -122,8 +130,13 @@ public class ForwardingManager<T extends SshContext> {
 	public static List<ForwardingHandle> attached(ForwardingRequest.ForwardingType type, ConnectionProtocol<?> con) {
 		@SuppressWarnings("unchecked")
 		List<ForwardingHandle> remoteForwards = (List<ForwardingHandle>) con.getConnection().getProperty(type.key());
-		return remoteForwards == null ? Collections.emptyList()
-				: Collections.unmodifiableList(new ArrayList<>(remoteForwards));
+		if(remoteForwards == null) {
+			return Collections.emptyList();
+		}
+		synchronized(remoteForwards) {
+			return Collections.unmodifiableList(new ArrayList<>(remoteForwards));
+		}
+
 	}
 	
 	private final List<ForwardingFactory<T, ForwardingChannelFactory<T>>> forwardingFactories = new ArrayList<>();
@@ -144,7 +157,7 @@ public class ForwardingManager<T extends SshContext> {
 	public ForwardingChannelFactory<T> getFactory(String addressToBind, int portToBind) {
 		synchronized(listening) {
 			var key = addressToBind + ":" + portToBind;
-			return listening.entrySet().stream().filter(l -> l.getKey().request().bindName().equals(key)).findFirst().map(ent -> ent.getValue()).orElse(null);
+			return listening.entrySet().stream().filter(l -> matchesBind(l.getKey(), key)).findFirst().map(ent -> ent.getValue()).orElse(null);
 		}
 	}
 
@@ -543,7 +556,7 @@ public class ForwardingManager<T extends SshContext> {
 	
 			try {
 				
-				var handle = attachToConnection(con, ForwardingHandle.onClose(forwardingChannelFactory.bindInterface(resolvedRequest, con.getConnectionProtocol(), forwardingChannelFactory.getChannelType()), hndl -> {
+				var handle = ForwardingHandle.onClose(forwardingChannelFactory.bindInterface(resolvedRequest, con.getConnectionProtocol(), forwardingChannelFactory.getChannelType()), hndl -> {
 					try {
 						listening.remove(hndl);
 						detachFromConnection(con, hndl);
@@ -556,10 +569,13 @@ public class ForwardingManager<T extends SshContext> {
 										hndl)
 						);
 					}
-				}));
-				
+				});
 				listening.put(handle, forwardingChannelFactory);
-				
+				attachToConnection(con, handle);
+				if(con.isDisconnected()) {
+					handle.close();
+				}
+
 				EventServiceImplementation.getInstance()
 						.fireEvent((new Event(this, forwardingChannelFactory.getStartedEventCode(), true))
 								.addAttribute(EventCodes.ATTRIBUTE_CONNECTION, con)
@@ -641,8 +657,8 @@ public class ForwardingManager<T extends SshContext> {
 	 */
 	@Deprecated(forRemoval = true, since = "3.2.0")
 	public void stopForwarding(String key, Connection<T> con) {
-		for (var fwd : getLocalBinds()) {
-			if (fwd.request().bindName().equals(key)) {
+		for (var fwd : getLocalBinds(con.getConnectionProtocol())) {
+			if (matchesBind(fwd, key)) {
 				try {
 					fwd.close();
 				} catch (IOException e) {
@@ -684,7 +700,8 @@ public class ForwardingManager<T extends SshContext> {
 		}
 		
 		for(var bnd : getLocalBinds(connection.getConnectionProtocol())) {
-			if(bnd.request().bindName().equals(key)) {
+			if(matchesBind(bnd, key)) {
+
 				try {
 					bnd.close();
 				} catch (IOException e) {
@@ -694,7 +711,7 @@ public class ForwardingManager<T extends SshContext> {
 					return false;
 				}
 
-				if(Log.isDebugEnabled()) {
+				if (Log.isDebugEnabled()) {
 					Log.debug("Stopped listening on " + key);
 				}
 				return true;
@@ -729,5 +746,9 @@ public class ForwardingManager<T extends SshContext> {
 	public boolean startX11Forwarding(boolean singleConnection, String protocol, byte[] cookie, int screen,
 			ConnectionProtocol<T> connection) {
 		return false;
+	}
+
+	private static boolean matchesBind(ForwardingHandle handle, String key) {
+		return handle.bindSpec().equals(key) || handle.request().bindName().equals(key);
 	}
 }

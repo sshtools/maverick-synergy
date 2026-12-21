@@ -53,7 +53,7 @@ public abstract class Subsystem {
 	int maximumPacketSize = 0;
 	ByteBufferPool bufferPool;
 	
-	boolean shutdown = false;
+	protected boolean shutdown = false;
 	
 	public Subsystem(String name) {
 		this.name = name;
@@ -95,7 +95,7 @@ public abstract class Subsystem {
 			@Override
 			public void onChannelClose(Channel channel) {
 				
-				if(!channel.isRemoteEOF()) {
+				if(usesInputStreamProcessor() || !channel.isRemoteEOF()) {
 					session.getConnection().addTask(SUBSYSTEM_INCOMING, new ConnectionAwareTask(getConnection()) {
 	
 						@Override
@@ -112,14 +112,16 @@ public abstract class Subsystem {
 			@Override
 			public void onChannelEOF(Channel channel) {
 				
-				session.getConnection().addTask(SUBSYSTEM_INCOMING, new ConnectionAwareTask(getConnection()) {
+				if(!usesInputStreamProcessor()) {
+					session.getConnection().addTask(SUBSYSTEM_INCOMING, new ConnectionAwareTask(getConnection()) {
 
-					@Override
-					protected void doTask() throws Throwable {
-						cleanup();
-					}
-					
-				});
+						@Override
+						protected void doTask() throws Throwable {
+							cleanup();
+						}
+
+					});
+				}
 				
 				ChannelEventListener.super.onChannelEOF(channel);
 			}
@@ -139,6 +141,15 @@ public abstract class Subsystem {
 				Log.error("Caught error in processing SFTP message", e);
 				cleanup();
 			}
+		}
+	}
+
+	protected void executeOperationNow(ConnectionAwareTask operation) {
+		try {
+			operation.doTask();
+		} catch (Throwable e) {
+			Log.error("Caught error while processing a subsystem operation", e);
+			cleanup();
 		}
 	}
 	
@@ -316,6 +327,10 @@ public abstract class Subsystem {
 	 */
 	protected abstract void onMessageReceived(byte[] msg) throws IOException;
 
+	public boolean usesInputStreamProcessor() {
+		return false;
+	}
+
 	/**
 	 * Send a subsystem message. NOTE: you do not have to prefix the message
 	 * with its length as this operation is performed inside this method.
@@ -373,6 +388,10 @@ public abstract class Subsystem {
 	
 		if(maximumPacketSize < msg.length + 4) {
 			maximumPacketSize = msg.length + 4;
+		}
+
+		if(usesInputStreamProcessor()) {
+			return;
 		}
 
 		try {

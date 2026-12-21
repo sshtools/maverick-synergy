@@ -63,9 +63,11 @@ class ChannelCloseStateTest {
 
 	@Test
 	void acceptsRemoteCloseAfterLocalCloseWasAlreadySent() {
-		TestChannel channel = new TestChannel(ChannelNG.CHANNEL_CLOSED, true);
+		TestChannel channel = new TestChannel(ChannelNG.CHANNEL_OPEN, true);
 
 		assertTrue(channel.markCloseReceived());
+		assertTrue(channel.isOpen(),
+				"Sending close must not prevent crossed inbound data from being received");
 		assertTrue(channel.receivedClose.get());
 	}
 
@@ -99,7 +101,6 @@ class ChannelCloseStateTest {
 				start.await();
 				synchronized (channel) {
 					channel.sentClose.set(true);
-					channel.state = ChannelNG.CHANNEL_CLOSED;
 				}
 				return null;
 			});
@@ -109,7 +110,7 @@ class ChannelCloseStateTest {
 			localClose.get();
 			assertTrue(channel.receivedClose.get());
 			assertTrue(channel.sentClose.get());
-			assertFalse(channel.isOpen());
+			assertTrue(channel.isOpen());
 		} finally {
 			executor.shutdownNow();
 		}

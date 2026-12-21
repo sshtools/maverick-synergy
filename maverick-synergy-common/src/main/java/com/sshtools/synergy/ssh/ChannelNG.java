@@ -132,6 +132,20 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 	protected CachingDataWindow createCache(long maximumWindowSpace) {
 		return new CachingDataWindow(maximumWindowSpace, true, this);
 	}
+
+	protected void resizeEmptyDataCache(long maximumWindowSpace) {
+		synchronized (this) {
+			if(cache == null || cache.hasRemaining()) {
+				throw new IllegalStateException("The channel cache cannot be resized after use");
+			}
+			disposeCache(cache);
+			cache = createCache(maximumWindowSpace);
+		}
+	}
+
+	protected boolean requiresInlineChannelData() {
+		return false;
+	}
 	
 	protected void disposeCache(CachingDataWindow cachingWindow) {
 		cachingWindow.close();
@@ -838,8 +852,6 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 						log("Adding", "our close message to queue");
 				}
 				
-				state = CHANNEL_CLOSED;
-
 				notifyAll();
 
 			} 

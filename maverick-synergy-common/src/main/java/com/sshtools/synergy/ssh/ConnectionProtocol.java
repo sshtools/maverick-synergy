@@ -509,22 +509,31 @@ public abstract class ConnectionProtocol<T extends SshContext>
 					if (messageid == SSH_MSG_CHANNEL_DATA) {
 						int count = (int) bar.readInt();
 						validateChannelData(channel, count, bar.available());
-						addTask(CHANNEL_DATA_IN, new ConnectionAwareTask(con) {
-							protected  void doTask() throws Throwable {
-								channel.processChannelData(ByteBuffer.wrap(bar.array(), bar.getPosition(), count));
-							}
-						});
+						ByteBuffer data = ByteBuffer.wrap(bar.array(), bar.getPosition(), count);
+						if(channel.requiresInlineChannelData()) {
+							channel.processChannelData(data);
+						} else {
+							addTask(CHANNEL_DATA_IN, new ConnectionAwareTask(con) {
+								protected  void doTask() throws Throwable {
+									channel.processChannelData(data);
+								}
+							});
+						}
 						
 					} else {
 						int type = (int) bar.readInt();
 						int count = (int) bar.readInt();
 						validateChannelData(channel, count, bar.available());
-						addTask(CHANNEL_DATA_IN, new ConnectionAwareTask(con) {
-							protected  void doTask() throws Throwable {
-								channel.processExtendedData(type,
-										ByteBuffer.wrap(bar.array(), bar.getPosition(), count));
-							}
-						});
+						ByteBuffer data = ByteBuffer.wrap(bar.array(), bar.getPosition(), count);
+						if(channel.requiresInlineChannelData()) {
+							channel.processExtendedData(type, data);
+						} else {
+							addTask(CHANNEL_DATA_IN, new ConnectionAwareTask(con) {
+								protected  void doTask() throws Throwable {
+									channel.processExtendedData(type, data);
+								}
+							});
+						}
 						
 					}
 				} catch (IOException ex) {
@@ -1200,13 +1209,14 @@ public abstract class ConnectionProtocol<T extends SshContext>
 							Log.debug("Remote node successfully responded to the ping.");
 						}
 					}
+
 				}
 			}));
 		}
 
 		return false;
 	}
-	
+
 	protected abstract boolean isClient();
 	
 	public Connection<T> getConnection() {

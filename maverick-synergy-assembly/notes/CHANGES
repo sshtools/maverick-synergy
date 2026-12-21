@@ -1,6 +1,8 @@
 Maverick Synergy 3.2.2 - TBC
 
 Bug Fixes
+  o SFTP input now uses the bounded channel data cache and a single blocking reader, making SSH window space the definitive back-pressure mechanism and removing per-request input queues.
+  o Sending CHANNEL_CLOSE no longer makes the channel's receive side unavailable. EOF, data, window-adjust, and request messages already in flight are processed until the peer EOF/close completes channel teardown.
   o PTY terminal-mode strings now always end with TTY_OP_END (0), including the no-explicit-modes case, restoring strict RFC 4254 compatibility.
   o Bounded and synchronized adaptive configuration caching, with stable typed keys and atomic invalidation after configuration changes. Client identification is now separated from host/address policy matching and cannot select security-sensitive algorithm or configuration lists.
   o Hardened certificate authentication to require a valid, trusted user certificate, a matching non-empty principal, source-address validation, and supported critical options. Certificate signer-key recursion and trailing data are bounded, DSA public-key parameters are validated before JCE allocation, and certificate parsing rejects invalid or nested data.

@@ -128,6 +128,11 @@ public abstract class SessionChannelNG extends ChannelNG<SshServerContext> imple
 				con.getContext().getPolicy(ShellPolicy.class).getSessionMinWindowSize(),
 				null,
 				autoConsume);
+		if(!autoConsume) {
+			resizeEmptyDataCache(Math.max(
+					con.getContext().getPolicy(ShellPolicy.class).getSessionMaxWindowSize().longValue(),
+					con.getContext().getPolicy(FileSystemPolicy.class).getSftpMaxWindowSize().longValue()));
+		}
 	}
 
 	public boolean isSingleSession() {
@@ -423,18 +428,19 @@ public abstract class SessionChannelNG extends ChannelNG<SshServerContext> imple
 										ShellPermission.SUBSYSTEM, name);
 							
 				if (success) {
+					if("sftp".equals(name)) {
+						FileSystemPolicy fileSystemPolicy =
+								connection.getContext().getPolicy(FileSystemPolicy.class);
+						localWindow.setMaximumWindowSpace(fileSystemPolicy.getSftpMaxWindowSize());
+						localWindow.setMinimumWindowSpace(fileSystemPolicy.getSftpMinWindowSize());
+						localWindow.setMaxiumPacketSize(fileSystemPolicy.getSftpMaxPacketSize());
+					}
 					success = startSubsystem(name);
 					if(Log.isDebugEnabled()) {
 						Log.debug("{} was {}", name, success? "opened" : "not opened");
 					}
 				}
 
-				if("sftp".equals(name)) {
-					localWindow.setMaximumWindowSpace(connection.getContext().getPolicy(FileSystemPolicy.class).getSftpMaxWindowSize()) ;
-					localWindow.setMinimumWindowSpace(connection.getContext().getPolicy(FileSystemPolicy.class).getSftpMinWindowSize());
-					localWindow.setMaxiumPacketSize(connection.getContext().getPolicy(FileSystemPolicy.class).getSftpMaxPacketSize());
-				} 
-					
 				sendWindowAdjust();
 
 			} else if (type.equals("window-change")) {
@@ -546,7 +552,9 @@ public abstract class SessionChannelNG extends ChannelNG<SshServerContext> imple
 	 * can override this method
 	 */
 	protected void onRemoteEOF() {
-		close();
+		if(subsystem == null || !subsystem.usesInputStreamProcessor()) {
+			close();
+		}
 	}
 
 	/**
@@ -602,14 +610,19 @@ public abstract class SessionChannelNG extends ChannelNG<SshServerContext> imple
 		resetIdleState();
 
 		if (subsystem != null) {
-			try {
-				subsystem.processMessage(data);
-			} catch (IOException ex) {
-				if(Log.isDebugEnabled())
-					Log.debug(
-							"The channel failed to process a subsystem message",
-							ex);
-				close();
+			if(subsystem.usesInputStreamProcessor()) {
+				super.onChannelData(data);
+			} else {
+				try {
+					subsystem.processMessage(data);
+				} catch (IOException ex) {
+					if(Log.isDebugEnabled())
+						Log.debug(
+								"The channel failed to process a subsystem message",
+								ex);
+					close();
+				}
+
 			}
 		} else if(command != null) {
 			synchronized (localWindow) {
@@ -623,6 +636,11 @@ public abstract class SessionChannelNG extends ChannelNG<SshServerContext> imple
 		} else {
 			super.onChannelData(data);
 		}
+	}
+
+	@Override
+	protected boolean requiresInlineChannelData() {
+		return subsystem != null && subsystem.usesInputStreamProcessor();
 	}
 
 	protected void onSessionData(ByteBuffer data) {

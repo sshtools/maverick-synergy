@@ -25,6 +25,8 @@ package com.sshtools.common.sftp;
 import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.FileTime;
@@ -39,7 +41,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import com.sshtools.common.events.Event;
 import com.sshtools.common.events.EventCodes;
@@ -80,9 +81,7 @@ import com.sshtools.common.util.Version;
  */
 public class SftpSubsystem extends Subsystem implements SftpSpecification {
 	
-	public static final Integer SFTP_QUEUE = ExecutorOperationQueues.generateUniqueQueue("Subsystem.queue");
-	private final AtomicInteger queuedOperations = new AtomicInteger();
-	private final AtomicInteger queuedOperationBytes = new AtomicInteger();
+	private static final Integer SFTP_READER_QUEUE = ExecutorOperationQueues.generateUniqueQueue("SftpSubsystem.reader");
 	
 	private AbstractFileSystem nfs;
 	private List<SftpOperationWrapper> wrappers = new ArrayList<SftpOperationWrapper>();
@@ -124,6 +123,13 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			}
 			
 			executeOperation(SUBSYSTEM_INCOMING, new InitOperation());
+			session.getConnection().addTask(SFTP_READER_QUEUE,
+					new ConnectionAwareTask(session.getConnection()) {
+						@Override
+						protected void doTask() throws Throwable {
+							processInput();
+						}
+					});
 	
 			// Add event listener
 			session.addEventListener(new ChannelEventListener() {
@@ -229,15 +235,51 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 
 	@Override
 	protected void executeOperation(Integer messageQueue, ConnectionAwareTask task) {
-		if (task instanceof FileSystemOperation) {
-			FileSystemOperation operation = (FileSystemOperation) task;
-			int length = operation.reserveQueueSpace();
-			if (length < 0) {
-				session.close();
-				return;
+		executeOperationNow(task);
+	}
+
+	@Override
+	public boolean usesInputStreamProcessor() {
+		return true;
+	}
+
+	private void processInput() throws IOException {
+		InputStream input = session.getInputStream();
+		byte[] lengthBytes = new byte[4];
+		try {
+			while (!shutdown) {
+				int first = input.read();
+				if (first < 0) {
+					return;
+				}
+				lengthBytes[0] = (byte) first;
+				readFully(input, lengthBytes, 1, 3);
+				int length = ByteBuffer.wrap(lengthBytes).getInt();
+				if (length <= 0 || length > context.getMaximumPacketLength() - 4) {
+					throw new IOException("Invalid SFTP packet length " + length);
+				}
+
+				byte[] msg = new byte[length];
+				readFully(input, msg, 0, msg.length);
+				onMessageReceived(msg);
 			}
+		} catch (EOFException e) {
+			// EOF is expected after buffered channel data has been consumed.
+		} finally {
+			cleanup();
 		}
-		super.executeOperation(messageQueue, task);
+	}
+
+	private static void readFully(InputStream input, byte[] data, int offset, int length)
+			throws IOException {
+		int end = offset + length;
+		while (offset < end) {
+			int count = input.read(data, offset, end - offset);
+			if (count < 0) {
+				throw new EOFException("SFTP input ended before the packet was complete");
+			}
+			offset += count;
+		}
 	}
 
 	protected void onMessageReceived(byte[] msg) throws IOException {
@@ -253,133 +295,133 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 		case SSH_FXP_MKDIR: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_MKDIR");
-			executeOperation(SFTP_QUEUE, new MakeDirectoryOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new MakeDirectoryOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_REALPATH: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_REALPATH");
-			executeOperation(SFTP_QUEUE, new RealPathOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new RealPathOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_OPENDIR: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_OPENDIR");
-			executeOperation(SFTP_QUEUE, new OpenDirectoryOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new OpenDirectoryOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_OPEN: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_OPEN");
-			executeOperation(SFTP_QUEUE, new OpenFileOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new OpenFileOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_READ: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_READ");
-			executeOperation(SFTP_QUEUE, new ReadFileOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new ReadFileOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_WRITE: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_WRITE");
-			executeOperation(SFTP_QUEUE, new WriteFileOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new WriteFileOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_READDIR: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_READDIR");
-			executeOperation(SFTP_QUEUE, new ReadDirectoryOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new ReadDirectoryOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_LSTAT: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_LSTAT");
-			executeOperation(SFTP_QUEUE, new LStatOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new LStatOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_STAT: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_STAT");
-			executeOperation(SFTP_QUEUE, new StatOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new StatOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_FSTAT: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_FSTAT");
-			executeOperation(SFTP_QUEUE, new FStatOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new FStatOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_CLOSE: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_CLOSE");
-			executeOperation(SFTP_QUEUE, new CloseFileOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new CloseFileOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_REMOVE: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_REMOVE");
-			executeOperation(SFTP_QUEUE, new RemoveFileOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new RemoveFileOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_RENAME: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_RENAME");
-			executeOperation(SFTP_QUEUE, new RenameFileOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new RenameFileOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_RMDIR: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_RMDIR");
-			executeOperation(SFTP_QUEUE, new RemoveDirectoryOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new RemoveDirectoryOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_SETSTAT: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_SETSTAT");
-			executeOperation(SFTP_QUEUE, new SetStatOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new SetStatOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_FSETSTAT: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_FSETSTAT");
-			executeOperation(SFTP_QUEUE, new SetFStatOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new SetFStatOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_READLINK: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_READLINK");
-			executeOperation(SFTP_QUEUE, new ReadlinkOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new ReadlinkOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_SYMLINK: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_SYMLINK");
-			executeOperation(SFTP_QUEUE, new SymlinkOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new SymlinkOperation(msg));
 			break;
 		}
 
 		case SSH_FXP_EXTENDED: {
 			if(Log.isDebugEnabled())
 				Log.debug("Processing SSH_FXP_EXTENDED");
-			executeOperation(SFTP_QUEUE, new ExtendedOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new ExtendedOperation(msg));
 			break;
 		}
 
@@ -387,7 +429,7 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			for(SftpExtensionFactory fact : getContext().getPolicy(FileSystemPolicy.class).getSFTPExtensionFactories()) {
 				for(SftpExtension ext : fact.getExtensions()) {
 					if(ext.supportsExtendedMessage(msg[0])) {
-						executeOperation(SFTP_QUEUE, new ExtendedMessageOperation(msg, ext));
+						executeOperation(SUBSYSTEM_INCOMING, new ExtendedMessageOperation(msg, ext));
 						break;
 					}
 				}
@@ -395,7 +437,7 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			// Don't know this one
 			if(Log.isDebugEnabled())
 				Log.debug("Processing Unsupported Message id=" + msg[0]);
-			executeOperation(SFTP_QUEUE, new UnsupportedOperation(msg));
+			executeOperation(SUBSYSTEM_INCOMING, new UnsupportedOperation(msg));
 			break;
 		}
 	}
@@ -2514,33 +2556,10 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 
 	abstract class FileSystemOperation extends ConnectionAwareTask {
 		protected byte[] msg;
-		private boolean queueReserved;
 
 		FileSystemOperation(byte[] msg) {
 			super(SftpSubsystem.this.session.getConnection());
 			this.msg = msg;
-		}
-
-		int reserveQueueSpace() {
-			int length = msg == null ? 0 : msg.length;
-			if (queuedOperations.incrementAndGet() > SftpLimits.MAX_OUTSTANDING_OPERATIONS
-					|| queuedOperationBytes.addAndGet(length) > SftpLimits.MAX_QUEUED_BYTES) {
-				queuedOperations.decrementAndGet();
-				queuedOperationBytes.addAndGet(-length);
-				onFreeMessage(msg);
-				msg = null;
-				return -1;
-			}
-			queueReserved = true;
-			return length;
-		}
-
-		void releaseQueueSpace() {
-			if (queueReserved) {
-				queuedOperations.decrementAndGet();
-				queuedOperationBytes.addAndGet(-(msg == null ? 0 : msg.length));
-				queueReserved = false;
-			}
 		}
 		
 		public abstract void doOperation();
@@ -2560,7 +2579,6 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 			try {
 				doOperation();	
 			} finally {
-				releaseQueueSpace();
 				if(!wrappers.isEmpty()) {
 					for(SftpOperationWrapper wrapper : wrappers) {
 						try {
@@ -2568,9 +2586,6 @@ public class SftpSubsystem extends Subsystem implements SftpSpecification {
 						} catch (Throwable e) {
 						}
 					}
-				}
-				if(msg!=null) {
-					onFreeMessage(msg);
 				}
 				msg = null;
 			}

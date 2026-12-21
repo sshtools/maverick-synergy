@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -75,6 +76,7 @@ public abstract class AuthenticationProtocolClient implements Service {
 	private int attempts;
 	private final Date authenticationStarted = new Date();
 	private final List<String> completedAuthentications = new ArrayList<>();
+	protected final Set<String> failedAuthentications = new LinkedHashSet<>();
 
 	protected AuthenticationProtocolClient(TransportProtocolClient transport,
 			SshClientContext context, String username) {
@@ -194,6 +196,7 @@ public abstract class AuthenticationProtocolClient implements Service {
 				if(Log.isDebugEnabled()) {
 					Log.debug("SSH_MSG_USERAUTH_FAILURE received auths=" + auths);
 				}
+				failedAuthentications.add(currentAuthenticator.getName());
 
 				StringTokenizer t = new StringTokenizer(auths, ",");
 				supportedAuths = new HashSet<>();

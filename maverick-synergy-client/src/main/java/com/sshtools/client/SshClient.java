@@ -25,7 +25,6 @@ package com.sshtools.client;
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.io.UnsupportedEncodingException;
 import java.net.InetAddress;
@@ -1188,33 +1187,9 @@ public class SshClient implements Closeable {
 			Log.debug("Authenticating with {}", authenticator.getName());
 		}
 				
-		return interruptable(() -> {
-			boolean retryOnFailure = false;
-			AuthenticationService authService = sshContext.getAuthenticationService();
-			if(!authService.getSupportedAuthentications().isEmpty() && !authService.getSupportedAuthentications().contains(authenticator.getName())) {
-				return new AuthenticationResult(false, authenticator.isMoreAuthenticationRequired(), authService.getCompletedAuthentications().toArray(new String[0]), authService.getSupportedAuthentications().toArray(new String[0]));
-			}
-			
-			do {
-				retryOnFailure = authService.authenticate(authenticator);		
-				try {
-					authenticator.waitFor(timeout);
-				} catch (InterruptedException e) {
-					throw new InterruptedIOException("Authentication interrupted.");
-				}
-				if(Log.isDebugEnabled()) {
-					Log.debug("Authentication {}", authenticator.isCancelled() ? "was cancelled" : authenticator.isSuccess() ? "succeeded" : "failed");
-				}
-				if(authenticator.isCancelled())
-					throw new SshException("Authentication cancelled.", SshException.CANCELLED_CONNECTION);
-				
-				if(authenticator.isDone() && authenticator.isSuccess()) {
-					return new AuthenticationResult(true, authenticator.isMoreAuthenticationRequired(), authService.getCompletedAuthentications().toArray(new String[0]), authService.getSupportedAuthentications().toArray(new String[0]));
-				}
-			} while(retryOnFailure);
-			
-			return new AuthenticationResult(false, authenticator.isMoreAuthenticationRequired(), authService.getCompletedAuthentications().toArray(new String[0]), authService.getSupportedAuthentications().toArray(new String[0]));			
-		});
+		return interruptable(() ->
+			sshContext.getAuthenticationService().authenticate(authenticator, timeout)			
+		);
 		
 		
 	}

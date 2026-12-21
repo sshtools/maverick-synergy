@@ -25,6 +25,8 @@ package com.sshtools.client.tests;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.time.Duration;
+
 import org.junit.jupiter.api.Test;
 import com.sshtools.client.AuthenticationService;
 import com.sshtools.client.SshClientContext;
@@ -66,7 +68,7 @@ class AuthenticationReadyTest {
         var method = mock(com.sshtools.client.ClientAuthenticator.class);
         var future = endpoint.getConnectFuture();
         doAnswer(call -> {
-            service.authenticate(method);
+            service.authenticate(method, Duration.ofSeconds(30));
             return null;
         }).when(future).connected(eq(endpoint), any());
         service.start();
@@ -108,7 +110,7 @@ class AuthenticationReadyTest {
         var method = mock(com.sshtools.client.ClientAuthenticator.class);
         var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
-            var pending = executor.submit(() -> service.authenticate(method));
+            var pending = executor.submit(() -> service.authenticate(method, Duration.ofSeconds(30)));
             assertTrue(waiting.await(2, java.util.concurrent.TimeUnit.SECONDS));
             verify(method, never()).authenticate(any(), any());
             service.processMessage(new byte[] {51, 0, 0, 0, 8, 'p', 'a', 's', 's', 'w', 'o', 'r', 'd', 0});

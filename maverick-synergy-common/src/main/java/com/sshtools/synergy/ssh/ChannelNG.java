@@ -896,7 +896,6 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 	}
 
 	private void completeClose() {
-
 		connection.addTask(ExecutorOperationSupport.CALLBACKS, new ConnectionTaskWrapper(getConnection(), new Runnable() {
 			public void run() {
 				boolean hasPerformedClose = false;
@@ -915,6 +914,7 @@ public abstract class ChannelNG<T extends SshContext> implements Channel {
 							disposeCache(cache);
 						}
 						onChannelClosed();
+						state = CHANNEL_CLOSED;
 						completedClose.set(true);
 						ChannelNG.this.notifyAll();
 					}

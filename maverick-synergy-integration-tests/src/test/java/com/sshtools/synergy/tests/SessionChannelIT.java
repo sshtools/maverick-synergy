@@ -152,7 +152,8 @@ class SessionChannelIT extends AbstractSshIntegrationTest {
 
             channel.close();
 
-            // After explicit close the channel should report itself as closed.
+            channel.getCloseFuture().waitFor(3000);
+            assertTrue(channel.getCloseFuture().isDone(), "channel close future must complete");
             assertTrue(channel.isClosed(), "channel must be closed after close()");
         }
     }

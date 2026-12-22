@@ -129,9 +129,12 @@ public abstract class SessionChannelNG extends ChannelNG<SshServerContext> imple
 				null,
 				autoConsume);
 		if(!autoConsume) {
-			resizeEmptyDataCache(Math.max(
-					con.getContext().getPolicy(ShellPolicy.class).getSessionMaxWindowSize().longValue(),
-					con.getContext().getPolicy(FileSystemPolicy.class).getSftpMaxWindowSize().longValue()));
+			long sessionMaximum = con.getContext().getPolicy(ShellPolicy.class)
+					.getSessionMaxWindowSize().longValue();
+			FileSystemPolicy fileSystemPolicy = con.getContext().getPolicy(FileSystemPolicy.class);
+			resizeEmptyDataCache(fileSystemPolicy == null
+					? sessionMaximum
+					: Math.max(sessionMaximum, fileSystemPolicy.getSftpMaxWindowSize().longValue()));
 		}
 	}
 
